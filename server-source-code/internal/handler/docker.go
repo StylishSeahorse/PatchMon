@@ -18,11 +18,18 @@ import (
 type DockerHandler struct {
 	docker   *store.DockerStore
 	registry *agentregistry.Registry
+	// agents sends Docker actions to agents; it is registry unless a test
+	// replaces it.
+	agents dockerAgentSender
 }
 
 // NewDockerHandler creates a new Docker handler.
 func NewDockerHandler(docker *store.DockerStore, registry *agentregistry.Registry) *DockerHandler {
-	return &DockerHandler{docker: docker, registry: registry}
+	h := &DockerHandler{docker: docker, registry: registry}
+	if registry != nil {
+		h.agents = registry
+	}
+	return h
 }
 
 var imageUpdateStatusFilters = map[string]bool{

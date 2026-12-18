@@ -242,6 +242,18 @@ export const adminHostsAPI = {
 
 export const dockerAPI = {
 	runImageChecks: () => api.post("/docker/image-checks/run"),
+	// type is one of containers, images, volumes, networks. Images are shared
+	// between hosts, so removing one names the host.
+	removeResource: (type, id, hostId) =>
+		api.post(
+			`/docker/${type}/${encodeURIComponent(id)}/remove`,
+			hostId ? { host_id: hostId } : {},
+		),
+	getImage: (id) => api.get(`/docker/images/${encodeURIComponent(id)}`),
+	getAction: (actionId) =>
+		api.get(`/docker/actions/${encodeURIComponent(actionId)}`),
+	deleteFromInventory: (type, id) =>
+		api.delete(`/docker/${type}/${encodeURIComponent(id)}`),
 };
 
 // Host Groups API

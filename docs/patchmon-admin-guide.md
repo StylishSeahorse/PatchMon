@@ -2716,7 +2716,7 @@ Each Docker report from a host replaces that host's containers, volumes and netw
 
 **Module required:** `docker`. Plans without the module show a tier-badge prompt on the Docker tab and the `/docker` routes. Contact your PatchMon administrator to enable it.
 
-**Permission required:** `can_view_hosts` to view the inventory; `can_manage_docker` to delete Docker resources and to run **Check for updates** across the fleet; `can_manage_hosts` to run **Check for updates** on a single host.
+**Permission required:** `can_view_hosts` to view the inventory; `can_manage_docker` to remove containers, images, volumes and networks (from the host or from the inventory) and to run **Check for updates** across the fleet; `can_manage_hosts` to run **Check for updates** on a single host.
 
 ### Getting to the Docker Page
 
@@ -2779,7 +2779,7 @@ Filters:
 
 Actions:
 
-- **Delete** (trash icon): deletes the container via the agent. Requires `can_manage_docker`. Errors are surfaced in an alert.
+- **Remove** (trash icon): removes the container from its host through the agent, or only from PatchMon's inventory. Requires `can_manage_docker`. See [Removing Docker Resources](#removing-docker-resources).
 
 #### Images tab
 
@@ -2939,16 +2939,23 @@ On top of those agent-driven pushes, the `/docker` page itself refreshes the das
 
 > **Tip:** Container changes appear within a few seconds. Changes that do not touch a container, such as pulling an image or creating a volume on its own, appear at the next check-in. Use **Fetch Report** on the Host Detail page if you can't wait.
 
-### Deleting Docker Resources
+### Removing Docker Resources {#removing-docker-resources}
 
-Containers, images, volumes, and networks can be deleted from their table rows (trash icon) or from their detail pages. Deletion:
+Users with `can_manage_docker` see a **Remove** button (trash icon) on each row of the Containers, Images, Volumes and Networks tabs of `/docker`. It opens a confirmation dialog that shows the resource and its host, and offers two actions.
 
-- Requires `can_manage_docker`.
-- Opens a confirmation modal listing the resource and its host.
-- Sends a delete command to the agent over the WebSocket.
-- The agent executes the equivalent `docker rm` / `docker rmi` / `docker volume rm` / `docker network rm` and reports the outcome back.
+**Remove from host** deletes the resource on the Docker host itself:
 
-If Docker refuses (for example because a container is still running, or an image is still referenced by a container), the UI surfaces the error inline.
+1. PatchMon sends a remove request to the host's agent over its WebSocket connection. The host's agent must be connected; if it is offline, the dialog says so and nothing is sent.
+2. The agent runs the equivalent of `docker rm`, `docker rmi`, `docker volume rm` or `docker network rm`, without `--force`, and reports the outcome back to PatchMon.
+3. The dialog waits for that result. On success the resource leaves the inventory straight away, and the agent sends a fresh Docker report.
+
+Images are shared between hosts in the inventory, so for an image you choose which host to remove it from. Removing it there leaves the other hosts' copies alone. The image is removed by `repository:tag`, like `docker rmi nginx:1.27`. If the same image has another tag on that host, Docker removes only this tag and keeps the image under its other tag.
+
+Docker's own rules apply, because nothing is forced. Docker refuses to remove a running container, the last tag of an image that any container (running or stopped) uses, a volume a container uses, or a network with containers attached. The dialog warns about these cases when the inventory shows them. When Docker refuses, its error message appears in the dialog and the resource stays in the inventory. Stop or remove what is using it, then choose **Try again**.
+
+A resource that is already gone from the host counts as removed. If the agent gives no result within three minutes, the request is marked as failed with a message saying so. That happens when the agent disconnects mid-request, or runs a version from before host removal was added. Check the host later, because the resource may or may not have been removed. The Docker integration must also be enabled on the host. If it is turned off, the agent refuses the request.
+
+**Inventory only** deletes PatchMon's record and leaves the host untouched. Use it for entries the agent can no longer report on, such as resources on a host that has been switched off. If the resource still exists on the host, it comes back with the agent's next Docker report. An image that containers in the inventory still use cannot be removed from the inventory.
 
 ### Search and Sort Persistence
 
@@ -4950,7 +4957,7 @@ Create, modify and delete hosts, packages, and containers.
 |----------------|-------|--------------------------|
 | `can_manage_hosts` | Manage Hosts | Create / edit / delete hosts, host groups, repositories and integrations |
 | `can_manage_packages` | Manage Packages | Edit package inventory and metadata |
-| `can_manage_docker` | Manage Docker | Delete Docker containers, images, volumes and networks |
+| `can_manage_docker` | Manage Docker | Remove Docker containers, images, volumes and networks from their hosts (through the agent) or from the inventory, and run fleet-wide image update checks |
 
 #### Operations (Medium-High risk)
 

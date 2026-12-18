@@ -173,6 +173,22 @@ type DashboardPreference struct {
 	UpdatedAt pgtype.Timestamp `json:"updated_at"`
 }
 
+type DockerAction struct {
+	ID           string           `json:"id"`
+	HostID       string           `json:"host_id"`
+	Action       string           `json:"action"`
+	ResourceType string           `json:"resource_type"`
+	InventoryID  string           `json:"inventory_id"`
+	ResourceRef  string           `json:"resource_ref"`
+	ResourceName string           `json:"resource_name"`
+	Status       string           `json:"status"`
+	ErrorMessage *string          `json:"error_message"`
+	RequestedBy  *string          `json:"requested_by"`
+	CreatedAt    pgtype.Timestamp `json:"created_at"`
+	UpdatedAt    pgtype.Timestamp `json:"updated_at"`
+	CompletedAt  pgtype.Timestamp `json:"completed_at"`
+}
+
 type DockerContainer struct {
 	ID           string           `json:"id"`
 	HostID       string           `json:"host_id"`

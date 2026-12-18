@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"strings"
 	"time"
@@ -243,6 +244,44 @@ func (c *Client) SendDockerImageChecks(ctx context.Context, payload *models.Dock
 	}
 
 	return result, nil
+}
+
+// SendDockerActionStatus reports the outcome of a docker_action to the server.
+func (c *Client) SendDockerActionStatus(ctx context.Context, actionID string, status *models.DockerActionStatus) error {
+	url := fmt.Sprintf("%s/api/%s/docker/actions/%s/status", c.config.PatchmonServer, c.config.APIVersion, neturl.PathEscape(actionID))
+
+	resp, err := c.client.R().
+		SetContext(ctx).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("X-API-ID", c.credentials.APIID).
+		SetHeader("X-API-KEY", c.credentials.APIKey).
+		SetBody(status).
+		Post(url)
+	if err != nil {
+		return fmt.Errorf("docker action status request failed: %w", err)
+	}
+	if resp.StatusCode() != 200 {
+		c.logger.WithField("response", resp.String()).Debug("Full error response from docker action status request")
+		return &DockerActionStatusError{StatusCode: resp.StatusCode(), Body: truncateResponse(resp.String(), 200)}
+	}
+	return nil
+}
+
+// DockerActionStatusError is a non-200 answer to a docker action status report.
+type DockerActionStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *DockerActionStatusError) Error() string {
+	return fmt.Sprintf("docker action status request failed with status %d: %s", e.StatusCode, e.Body)
+}
+
+// Retryable reports whether sending the same report again may succeed. The
+// server answers 4xx for a report it will never accept (unknown action, or
+// one that already has a result).
+func (e *DockerActionStatusError) Retryable() bool {
+	return e.StatusCode >= 500 || e.StatusCode == 429
 }
 
 // GetIntegrationStatus gets the current integration status from server

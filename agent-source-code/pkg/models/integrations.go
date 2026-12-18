@@ -104,6 +104,13 @@ type DockerImageCheckResponse struct {
 	NewUpdates int `json:"new_updates"`
 }
 
+// DockerActionStatus is the body of POST /docker/actions/{id}/status: the
+// outcome of an action the server asked for over the WebSocket.
+type DockerActionStatus struct {
+	Status string `json:"status"` // "succeeded" or "failed"
+	Error  string `json:"error,omitempty"`
+}
+
 // DockerVolume represents a Docker volume
 type DockerVolume struct {
 	VolumeID   string            `json:"volume_id"`

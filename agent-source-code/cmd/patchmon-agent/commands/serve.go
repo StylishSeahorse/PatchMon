@@ -1925,6 +1925,11 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 			Targets          []packages.WindowsPatchTarget `json:"targets"`
 			IncludeUpdates   *bool                         `json:"include_updates"`
 			IncludeApps      *bool                         `json:"include_apps"`
+			// docker_action fields
+			ActionID     string `json:"action_id"`
+			Action       string `json:"action"`
+			ResourceType string `json:"resource_type"`
+			ResourceRef  string `json:"resource_ref"`
 		}
 		if err := json.Unmarshal(data, &payload); err != nil {
 			logger.WithError(err).WithField("message_bytes", len(data)).Warn("Failed to parse WebSocket message")
@@ -1950,6 +1955,17 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 		case "docker_image_check":
 			logger.Info("docker_image_check received")
 			dispatchWSMessage(out, wsMsg{kind: "docker_image_check"})
+		case "docker_action":
+			logger.WithField("action_id", logutil.Sanitize(payload.ActionID)).Info("docker_action received")
+			// Run outside the service loop: a dropped message would leave the
+			// server waiting for a result, and the action is short and
+			// independent of the loop's state.
+			go handleDockerAction(context.Background(), dockerActionRequest{
+				ActionID:     payload.ActionID,
+				Action:       payload.Action,
+				ResourceType: payload.ResourceType,
+				ResourceRef:  payload.ResourceRef,
+			})
 		case "run_patch":
 			if payload.PatchRunID == "" {
 				logger.Warn("run_patch missing patch_run_id")

@@ -170,6 +170,7 @@ type Querier interface {
 	CreateComplianceRule(ctx context.Context, arg CreateComplianceRuleParams) (ComplianceRule, error)
 	CreateComplianceScan(ctx context.Context, arg CreateComplianceScanParams) (ComplianceScan, error)
 	CreateDiscordUser(ctx context.Context, arg CreateDiscordUserParams) error
+	CreateDockerAction(ctx context.Context, arg CreateDockerActionParams) (DockerAction, error)
 	CreateHost(ctx context.Context, arg CreateHostParams) error
 	CreateHostGroup(ctx context.Context, arg CreateHostGroupParams) error
 	CreateNotificationDestination(ctx context.Context, arg CreateNotificationDestinationParams) (NotificationDestination, error)
@@ -189,8 +190,11 @@ type Querier interface {
 	DeleteAutoEnrollmentToken(ctx context.Context, id string) error
 	DeleteComplianceResultsByScan(ctx context.Context, scanID string) error
 	DeleteContainer(ctx context.Context, id string) error
+	DeleteContainerOnHost(ctx context.Context, arg DeleteContainerOnHostParams) error
 	DeleteContainersByIDs(ctx context.Context, dollar_1 []string) error
 	DeleteDashboardPreferencesByUserID(ctx context.Context, userID string) error
+	DeleteDockerHostImage(ctx context.Context, arg DeleteDockerHostImageParams) error
+	DeleteDockerImageCheck(ctx context.Context, arg DeleteDockerImageCheckParams) error
 	DeleteExpiredSessions(ctx context.Context) error
 	DeleteExpiredTrustedDevices(ctx context.Context) error
 	DeleteHost(ctx context.Context, id string) error
@@ -203,6 +207,7 @@ type Querier interface {
 	DeleteImageByID(ctx context.Context, id string) error
 	DeleteImagesByIDs(ctx context.Context, dollar_1 []string) error
 	DeleteNetwork(ctx context.Context, id string) error
+	DeleteNetworkOnHost(ctx context.Context, arg DeleteNetworkOnHostParams) error
 	DeleteNotificationDestination(ctx context.Context, id string) error
 	DeleteNotificationRoute(ctx context.Context, id string) error
 	// Retention sweep target, deliberately batched. Steady state deletes a day's
@@ -237,6 +242,7 @@ type Querier interface {
 	DeleteStaleVolumes(ctx context.Context, arg DeleteStaleVolumesParams) error
 	DeleteUser(ctx context.Context, id string) error
 	DeleteVolume(ctx context.Context, id string) error
+	DeleteVolumeOnHost(ctx context.Context, arg DeleteVolumeOnHostParams) error
 	DisableTfa(ctx context.Context, id string) error
 	DismissHostIdentityConflict(ctx context.Context, id string) (int64, error)
 	ExistsByUsernameOrEmail(ctx context.Context, arg ExistsByUsernameOrEmailParams) (bool, error)
@@ -245,6 +251,9 @@ type Querier interface {
 	FindSessionByUserAndDeviceID(ctx context.Context, arg FindSessionByUserAndDeviceIDParams) (UserSession, error)
 	FindSessionWithTfaBypass(ctx context.Context, arg FindSessionWithTfaBypassParams) (FindSessionWithTfaBypassRow, error)
 	FindValidTrustedDevice(ctx context.Context, arg FindValidTrustedDeviceParams) (UserTrustedDevice, error)
+	// Moves a pending action to a final status. Returns no row if the action is
+	// not pending (or, when host_id is given, belongs to another host).
+	FinishDockerAction(ctx context.Context, arg FinishDockerActionParams) (DockerAction, error)
 	GetAcceptedVersionsByUserID(ctx context.Context, userID string) ([]string, error)
 	GetAlertActionByName(ctx context.Context, name string) (AlertAction, error)
 	GetAlertByID(ctx context.Context, id string) (GetAlertByIDRow, error)
@@ -269,6 +278,7 @@ type Querier interface {
 	// Containers
 	GetContainerByID(ctx context.Context, id string) (DockerContainer, error)
 	GetContainerCountsByImageIDs(ctx context.Context, dollar_1 []string) ([]GetContainerCountsByImageIDsRow, error)
+	GetContainerRemoveTarget(ctx context.Context, id string) (GetContainerRemoveTargetRow, error)
 	GetContainersByHostID(ctx context.Context, hostID string) ([]DockerContainer, error)
 	GetContainersByImageID(ctx context.Context, arg GetContainersByImageIDParams) ([]DockerContainer, error)
 	GetContainersByImageIDAll(ctx context.Context, imageID *string) ([]DockerContainer, error)
@@ -279,6 +289,7 @@ type Querier interface {
 	GetDirectPatchPolicyAssignment(ctx context.Context, targetID string) (PatchPolicy, error)
 	// Hosts (include hosts with containers, volumes, or networks)
 	GetDistinctDockerHostIDs(ctx context.Context) ([]string, error)
+	GetDockerAction(ctx context.Context, id string) (DockerAction, error)
 	GetDockerDashboardStats(ctx context.Context) (GetDockerDashboardStatsRow, error)
 	GetDockerHostsByIDs(ctx context.Context, dollar_1 []string) ([]GetDockerHostsByIDsRow, error)
 	GetDockerHostsMinimalByIDs(ctx context.Context, dollar_1 []string) ([]GetDockerHostsMinimalByIDsRow, error)
@@ -374,6 +385,9 @@ type Querier interface {
 	GetImageCheckStatusesByImageIDs(ctx context.Context, dollar_1 []string) ([]GetImageCheckStatusesByImageIDsRow, error)
 	GetImageChecksByHostID(ctx context.Context, hostID string) ([]GetImageChecksByHostIDRow, error)
 	GetImageChecksByImageID(ctx context.Context, imageID string) ([]GetImageChecksByImageIDRow, error)
+	// The image must be linked to the host, either as a host image or through
+	// one of the host's containers.
+	GetImageRemoveTarget(ctx context.Context, arg GetImageRemoveTargetParams) (GetImageRemoveTargetRow, error)
 	GetImagesByHostID(ctx context.Context, hostID string) ([]DockerImage, error)
 	GetImagesByIDs(ctx context.Context, dollar_1 []string) ([]DockerImage, error)
 	GetImagesBySource(ctx context.Context) ([]GetImagesBySourceRow, error)
@@ -386,6 +400,7 @@ type Querier interface {
 	GetNavigationStats(ctx context.Context) (GetNavigationStatsRow, error)
 	// Networks
 	GetNetworkByID(ctx context.Context, id string) (DockerNetwork, error)
+	GetNetworkRemoveTarget(ctx context.Context, id string) (GetNetworkRemoveTargetRow, error)
 	GetNetworksByHostID(ctx context.Context, hostID string) ([]DockerNetwork, error)
 	GetNotificationDestinationByID(ctx context.Context, id string) (NotificationDestination, error)
 	GetNotificationRouteByID(ctx context.Context, id string) (NotificationRoute, error)
@@ -461,6 +476,7 @@ type Querier interface {
 	GetUserByUsernameOrEmail(ctx context.Context, lower string) (User, error)
 	// Volumes
 	GetVolumeByID(ctx context.Context, id string) (DockerVolume, error)
+	GetVolumeRemoveTarget(ctx context.Context, id string) (GetVolumeRemoveTargetRow, error)
 	GetVolumesByHostID(ctx context.Context, hostID string) ([]DockerVolume, error)
 	GlobalSearch(ctx context.Context, search string) ([]GlobalSearchRow, error)
 	HostHasActivePatchRun(ctx context.Context, hostID string) (bool, error)
