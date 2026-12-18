@@ -513,9 +513,15 @@ func runServiceLoop(stopCh <-chan struct{}) error {
 				go func(msg wsMsg) {
 					defer endPatchRun()
 					var err error
-					if runtime.GOOS == "windows" {
+					reboot := msg.rebootIfRequired
+					switch {
+					case runtime.GOOS == "windows":
 						err = runPatchWindows(msg.patchRunID, msg.windowsPatch, msg.patchParseError)
-					} else {
+					case msg.patchType == patchTypeReleaseUpgrade:
+						err = runReleaseUpgrade(msg.patchRunID, msg.packageNames[0], msg.dryRun)
+						// A new release brings a new kernel; finish with a reboot.
+						reboot = true
+					default:
 						err = runPatch(msg.patchRunID, msg.patchType, msg.packageNames, msg.dryRun)
 					}
 					switch {
@@ -530,7 +536,7 @@ func runServiceLoop(stopCh <-chan struct{}) error {
 					if runtime.GOOS == "windows" {
 						dryRun = msg.windowsPatch.DryRun
 					}
-					maybeRebootAfterPatch(system.New(logger), msg.rebootIfRequired, dryRun, err)
+					maybeRebootAfterPatch(system.New(logger), reboot, dryRun, err)
 				}(m)
 			case "compliance_scan":
 				logger.WithFields(logutil.SanitizeMap(map[string]interface{}{
@@ -1976,6 +1982,27 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 			patchType := payload.PatchType
 			if patchType == "" {
 				patchType = "patch_all"
+			}
+			if patchType == patchTypeReleaseUpgrade {
+				target := payload.PackageName
+				if runtime.GOOS == "windows" || !releaseCodenameRe.MatchString(target) {
+					logger.WithField("target", logutil.Sanitize(target)).Warn("Invalid release_upgrade in run_patch")
+					continue
+				}
+				logger.WithFields(logutil.SanitizeMap(map[string]interface{}{
+					"patch_run_id": payload.PatchRunID,
+					"patch_type":   patchType,
+					"target":       target,
+					"dry_run":      payload.DryRun,
+				})).Info("run_patch received")
+				dispatchWSMessage(out, wsMsg{
+					kind:         "run_patch",
+					patchRunID:   payload.PatchRunID,
+					patchType:    patchType,
+					packageNames: []string{target},
+					dryRun:       payload.DryRun,
+				})
+				continue
 			}
 			if patchType != "patch_all" && patchType != "patch_package" {
 				logger.WithField("patch_type", logutil.Sanitize(patchType)).Warn("Invalid patch_type in run_patch")

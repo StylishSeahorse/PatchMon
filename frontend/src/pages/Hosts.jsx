@@ -65,6 +65,7 @@ import {
 	settingsAPI,
 	userPreferencesAPI,
 } from "../utils/api";
+import { parseDebianRelease, releaseLabel } from "../utils/debianRelease";
 import {
 	hasConfigVersionMismatch,
 	hasHostIdMismatch,
@@ -256,6 +257,7 @@ const Hosts = () => {
 			{ id: "group", label: "Group", visible: true, order: 4 },
 			{ id: "os", label: "OS", visible: true, order: 5 },
 			{ id: "os_version", label: "OS Version", visible: false, order: 6 },
+			{ id: "release", label: "Release", visible: true, order: 6.5 },
 			{ id: "agent_version", label: "Agent Version", visible: true, order: 7 },
 			{
 				id: "config_version",
@@ -946,6 +948,11 @@ const Hosts = () => {
 					aValue = a.os_version?.toLowerCase() || "zzz_unknown";
 					bValue = b.os_version?.toLowerCase() || "zzz_unknown";
 					break;
+				case "release":
+					// Debian hosts by release number, everything else after them.
+					aValue = parseDebianRelease(a.os_type, a.os_version)?.version ?? 1000;
+					bValue = parseDebianRelease(b.os_type, b.os_version)?.version ?? 1000;
+					break;
 				case "agent_version":
 					aValue = a.agent_version?.toLowerCase() || "zzz_no_version";
 					bValue = b.agent_version?.toLowerCase() || "zzz_no_version";
@@ -1408,6 +1415,30 @@ const Hosts = () => {
 						{host.os_version || "N/A"}
 					</div>
 				);
+			case "release": {
+				const release = parseDebianRelease(host.os_type, host.os_version);
+				if (!release) {
+					return (
+						<div className="text-sm text-secondary-500 dark:text-secondary-400">
+							{host.os_version || "N/A"}
+						</div>
+					);
+				}
+				return (
+					<div className="flex flex-wrap items-center gap-1.5 text-sm text-secondary-900 dark:text-white">
+						<span>{releaseLabel(release.version, release.codename)}</span>
+						{release.next && (
+							<Link
+								to={`/hosts/${host.id}?release_upgrade=1`}
+								className="badge-warning w-fit whitespace-nowrap hover:underline"
+								title={`Debian ${release.next.version} (${release.next.codename}) is available. Open the host to upgrade.`}
+							>
+								{release.next.version} available
+							</Link>
+						)}
+					</div>
+				);
+			}
 			case "agent_version":
 				return (
 					<div className="flex items-center gap-1.5 text-sm text-secondary-900 dark:text-white">
@@ -2488,6 +2519,15 @@ const Hosts = () => {
 																			>
 																				{column.label}
 																				{getSortIcon("os_version")}
+																			</button>
+																		) : column.id === "release" ? (
+																			<button
+																				type="button"
+																				onClick={() => handleSort("release")}
+																				className="flex items-center gap-2 hover:text-secondary-700"
+																			>
+																				{column.label}
+																				{getSortIcon("release")}
 																			</button>
 																		) : column.id === "agent_version" ? (
 																			<button

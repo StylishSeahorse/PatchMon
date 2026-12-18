@@ -81,6 +81,16 @@ export function PackageNameList({
  * - patch_package (N>1)  → "<first> +N more" (full list in tooltip)
  */
 export function CompactPackageSummary({ run, className = "" }) {
+	if (run.patch_type === "release_upgrade") {
+		return (
+			<span
+				className={`inline-flex items-center gap-1.5 text-sm text-secondary-900 dark:text-white min-w-0 ${className}`}
+			>
+				<Package className="h-4 w-4 text-secondary-400 dark:text-secondary-500 shrink-0" />
+				<span className="truncate">Upgrade to {run.package_name}</span>
+			</span>
+		);
+	}
 	if (run.patch_type !== "patch_package") {
 		return (
 			<span
@@ -140,6 +150,9 @@ export function CompactPackageSummary({ run, className = "" }) {
  * expandable dependencies. Uses "first + N more" when many packages.
  */
 export function PackageListDisplay({ run }) {
+	if (run.patch_type === "release_upgrade") {
+		return `Release upgrade to Debian ${run.package_name}`;
+	}
 	if (run.patch_type !== "patch_package") {
 		return "Patch all";
 	}

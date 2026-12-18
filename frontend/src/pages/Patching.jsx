@@ -605,6 +605,7 @@ const TYPE_OPTIONS = [
 	{ value: "", label: "All types" },
 	{ value: "patch_all", label: "Patch all" },
 	{ value: "patch_package", label: "Patch package" },
+	{ value: "release_upgrade", label: "Release upgrade" },
 ];
 
 /**

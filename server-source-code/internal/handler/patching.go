@@ -609,7 +609,7 @@ func (h *PatchingHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	if hostID != "" && !isValidPatchUUID(hostID) {
 		hostID = ""
 	}
-	if patchType != "" && patchType != "patch_all" && patchType != "patch_package" {
+	if patchType != "" && patchType != "patch_all" && patchType != "patch_package" && patchType != store.PatchTypeReleaseUpgrade {
 		patchType = ""
 	}
 	// Validate sort params
@@ -696,6 +696,12 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if valRun.Status != "validated" && valRun.Status != "pending_validation" && valRun.Status != "pending_approval" {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "Only validated, pending-validation, or pending-approval runs can be approved"})
+		return
+	}
+	// A release upgrade cannot be undone, so it only runs after its checks
+	// and simulated upgrade have passed on the host.
+	if valRun.PatchType == store.PatchTypeReleaseUpgrade && valRun.Status != "validated" {
+		JSON(w, http.StatusBadRequest, map[string]string{"error": "A release upgrade can be approved only after its checks and dry run have passed"})
 		return
 	}
 
@@ -936,7 +942,7 @@ func (h *PatchingHandler) RetryValidation(w http.ResponseWriter, r *http.Request
 	// the bulk upgrade path). Re-validation only makes sense for patch_package
 	// pending runs that stalled mid dry-run (e.g. host was offline). Pending
 	// approval patch_all runs are just waiting for approval, not validation.
-	if run.PatchType != "patch_package" && !windows {
+	if run.PatchType != "patch_package" && run.PatchType != store.PatchTypeReleaseUpgrade && !windows {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "Validation retry is only supported for patch_package runs"})
 		return
 	}
@@ -1080,6 +1086,8 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		PendingApproval  bool          `json:"pending_approval"`
 		ScheduleOverride string        `json:"schedule_override"` // "immediate" to bypass policy delay
 		WindowsScope     *windowsScope `json:"windows_scope"`
+		// TargetRelease is the Debian codename a release_upgrade moves to.
+		TargetRelease string `json:"target_release"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
@@ -1089,8 +1097,8 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "Valid host_id is required"})
 		return
 	}
-	if body.PatchType != "patch_all" && body.PatchType != "patch_package" {
-		JSON(w, http.StatusBadRequest, map[string]string{"error": "patch_type must be patch_all or patch_package"})
+	if body.PatchType != "patch_all" && body.PatchType != "patch_package" && body.PatchType != store.PatchTypeReleaseUpgrade {
+		JSON(w, http.StatusBadRequest, map[string]string{"error": "patch_type must be patch_all, patch_package or release_upgrade"})
 		return
 	}
 	if body.DryRun && body.PendingApproval {
@@ -1108,7 +1116,14 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	}
 	windows := store.IsWindowsOSType(host.OSType)
 
-	if body.DryRun && body.PatchType != "patch_package" && !windows {
+	if body.PatchType == store.PatchTypeReleaseUpgrade {
+		if e := releaseUpgradeRequestError(host, body.TargetRelease, body.DryRun, body.PendingApproval); e != nil {
+			writeRunRequestError(w, e)
+			return
+		}
+	}
+
+	if body.DryRun && body.PatchType != "patch_package" && body.PatchType != store.PatchTypeReleaseUpgrade && !windows {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "dry_run is only supported for patch_package"})
 		return
 	}
@@ -1139,6 +1154,9 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 			WindowsIncludeUpdates: plan.IncludeUpdates,
 			WindowsIncludeApps:    plan.IncludeApps,
 		}
+	} else if body.PatchType == store.PatchTypeReleaseUpgrade {
+		target := body.TargetRelease
+		pkgName = &target
 	} else if body.PatchType == "patch_package" {
 		if len(body.PackageNames) > 0 {
 			for _, n := range body.PackageNames {
@@ -2018,6 +2036,24 @@ func patchRunRowToMap(id, hostID, jobID, patchType string, pkgName *string, pkgN
 		m["package_names"] = names
 	}
 	return m
+}
+
+// releaseUpgradeRequestError checks a release upgrade request against the
+// host's reported release. The agent checks the host itself again before it
+// changes anything.
+func releaseUpgradeRequestError(host *models.Host, target string, dryRun, pendingApproval bool) *runRequestError {
+	rel, ok := store.ParseDebianRelease(host.OSType, host.OSVersion)
+	switch {
+	case !ok:
+		return badRunRequest("Release upgrades are only available for Debian hosts")
+	case rel.NextName == "":
+		return badRunRequest(fmt.Sprintf("Debian %d has no newer release PatchMon can upgrade to", rel.Version))
+	case target != rel.NextName:
+		return badRunRequest(fmt.Sprintf("This host runs Debian %d (%s), which upgrades to %s. Debian supports upgrading one release at a time.", rel.Version, rel.Codename, rel.NextName))
+	case !dryRun || pendingApproval:
+		return badRunRequest("A release upgrade starts with its checks and dry run (dry_run: true), then runs once that is approved")
+	}
+	return nil
 }
 
 func selectedPatchRefusal(host *models.Host, patchType string) *runRequestError {

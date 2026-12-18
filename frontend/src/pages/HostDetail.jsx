@@ -6,6 +6,7 @@ import {
 	ArrowDown,
 	ArrowLeft,
 	ArrowUp,
+	ArrowUpCircle,
 	ArrowUpDown,
 	Calendar,
 	CheckCircle,
@@ -57,6 +58,7 @@ import InlineMultiGroupEdit from "../components/InlineMultiGroupEdit";
 import { PackageListDisplay } from "../components/PackageListDisplay";
 import { PatchRunStatusBadge } from "../components/PatchRunStatusBadge";
 import PatchWizard from "../components/PatchWizard";
+import ReleaseUpgradeModal from "../components/patching/ReleaseUpgradeModal";
 import RdpViewer from "../components/RdpViewer";
 import SshTerminal from "../components/SshTerminal";
 import TierBadge from "../components/TierBadge";
@@ -79,6 +81,7 @@ import {
 	settingsAPI,
 } from "../utils/api";
 import { complianceAPI } from "../utils/complianceApi";
+import { parseDebianRelease } from "../utils/debianRelease";
 import { shortImageId } from "../utils/docker";
 import {
 	hostIsFreeBSD,
@@ -185,6 +188,10 @@ const HostDetail = () => {
 	// State for Apply pending config modal
 	const [showApplyConfigModal, setShowApplyConfigModal] = useState(false);
 	const [showPatchConfirmModal, setShowPatchConfirmModal] = useState(false);
+	// The Hosts table's "N available" badge links here with ?release_upgrade=1.
+	const [showReleaseUpgrade, setShowReleaseUpgrade] = useState(
+		() => new URLSearchParams(location.search).get("release_upgrade") === "1",
+	);
 
 	// Ref to track component mount state for setTimeout cleanup
 	const isMountedRef = useRef(true);
@@ -1966,6 +1973,30 @@ const HostDetail = () => {
 								<span className="sm:hidden">Patch</span>
 							</button>
 						)}
+						{canManageHosts() &&
+							parseDebianRelease(host.os_type, host.os_version)?.next && (
+								<button
+									type="button"
+									onClick={() => setShowReleaseUpgrade(true)}
+									disabled={!wsStatus?.connected}
+									className="btn-outline flex items-center gap-2 text-sm whitespace-nowrap"
+									title={
+										!wsStatus?.connected
+											? "Agent is not connected"
+											: "Upgrade this host to the next Debian release"
+									}
+								>
+									<ArrowUpCircle className="h-4 w-4" />
+									<span className="hidden sm:inline">
+										Upgrade to Debian{" "}
+										{
+											parseDebianRelease(host.os_type, host.os_version).next
+												.version
+										}
+									</span>
+									<span className="sm:hidden">Upgrade</span>
+								</button>
+							)}
 						{reportMessage.text && (
 							<p className="text-xs mt-1.5 text-secondary-600 dark:text-white">
 								{reportMessage.text}
@@ -5644,6 +5675,16 @@ const HostDetail = () => {
 					isLoading={deleteHostMutation.isPending}
 				/>
 			)}
+
+			{showReleaseUpgrade &&
+				canManageHosts() &&
+				parseDebianRelease(host.os_type, host.os_version)?.next && (
+					<ReleaseUpgradeModal
+						host={host}
+						release={parseDebianRelease(host.os_type, host.os_version)}
+						onClose={() => setShowReleaseUpgrade(false)}
+					/>
+				)}
 
 			{/* Patch wizard (flow 1: Patch all on this host) */}
 			{showPatchConfirmModal && (

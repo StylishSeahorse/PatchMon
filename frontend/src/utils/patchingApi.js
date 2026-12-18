@@ -149,6 +149,7 @@ export const patchingAPI = {
 				...(opts.schedule_override
 					? { schedule_override: opts.schedule_override }
 					: {}),
+				...(opts.target_release ? { target_release: opts.target_release } : {}),
 				...(opts.windows_scope
 					? {
 							windows_scope: {

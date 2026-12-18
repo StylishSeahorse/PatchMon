@@ -2026,6 +2026,36 @@ PatchMon allows one queued, validating or running patch run per host at a time, 
 
 ---
 
+### Upgrading Debian to a New Release {#debian-release-upgrades}
+
+**Patch all** keeps a host on its current release: a Debian 12 (bookworm) host gets bookworm's updates and stays on bookworm. To move a Debian host to the next release, use a **release upgrade**.
+
+**Seeing each host's release.** The **Release** column on the Hosts page shows each Debian host's release, for example "Debian 12 (bookworm)", with a **13 available** badge when a newer release can be installed. Click the column header to sort the fleet by release; other systems show their OS version. The column can be hidden like any other.
+
+**Supported upgrades.** Debian 10 (buster) to 11 (bullseye), 11 to 12 (bookworm), and 12 to 13 (trixie). Debian only supports moving to the next release, so a bullseye host goes to bookworm first and to trixie in a second upgrade. Only plain Debian is upgraded: Proxmox VE, Raspberry Pi OS, Ubuntu and other Debian-based systems have their own upgrade procedures and are refused.
+
+**Starting an upgrade.** On the host's page, click **Upgrade to Debian N** (or the badge in the Release column), confirm that you have a snapshot or backup of the host, and click **Run checks and dry run**. Requires `can_manage_hosts`, and the agent must be connected.
+
+1. **Checks and dry run.** The agent refuses, explaining why, if the host is not plain Debian, if `dpkg --audit` reports broken packages, if any package is on hold (`apt-mark showhold`), or if there is less than 2 GiB free in `/var/cache/apt/archives` or 1 GiB free on `/`. It then reads the new release's package lists into a temporary directory and simulates the full upgrade. The host's real APT sources and package lists are not touched. The run log lists every package the upgrade would install, upgrade or remove, and any third-party repositories.
+2. **Approval.** When the dry run passes, the run shows as **Validated**. Review the log, then click **Approve** on the run. A release upgrade can only be approved after a passing dry run, and is never started by a patch policy's schedule.
+3. **Upgrade.** The agent:
+    - brings the current release fully up to date (`apt-get update`, `apt-get full-upgrade`);
+    - backs up the APT sources (`/etc/apt/sources.list` and the `.list` and `.sources` files in `sources.list.d`) to `/var/backups/patchmon/apt-sources-<release>-<time>/`;
+    - switches Debian's own repositories, including the security and updates suites and local Debian mirrors, to the new release. When moving to bookworm or later it adds the `non-free-firmware` component wherever `non-free` is used;
+    - turns third-party repositories (Docker, NodeSource and any other non-Debian repository) off;
+    - runs `apt-get update`, `apt-get upgrade --without-new-pkgs`, then `apt-get full-upgrade`, without prompts, keeping the host's existing configuration files whenever a package ships a new default;
+    - turns the third-party repositories back on, unchanged, and runs `apt-get update`. Update them for the new release yourself once their vendors support it;
+    - reboots the host one minute after a successful upgrade if it reports a pending reboot.
+
+The whole run is streamed to the run's live log and kept in Runs & History, with **Release upgrade** as its type.
+
+**If something goes wrong.**
+
+- If the new release's repositories cannot be read, the agent puts the original APT sources back and stops. Nothing was upgraded.
+- If the upgrade itself fails part way, the host is left between releases. Its APT sources stay on the new release so the upgrade can be finished by hand: log in, run `apt-get -f install`, then `apt-get full-upgrade`. The original sources are in the backup directory named in the log. A release upgrade cannot be rolled back, which is why the snapshot or backup matters.
+- **Stop Run** works until the APT sources are switched. After that the agent finishes the upgrade, because stopping a package upgrade part way would damage the host.
+- An agent older than the release that added this ignores the request, and the run is timed out like any other run that is never picked up.
+
 ## Chapter 10: Patch Policies and Scheduling {#patch-policies-and-scheduling}
 
 A **patch policy** controls *when* an approved patch run actually fires on a host. Policies let you carve out maintenance windows, build in a delay for "I might change my mind" runs, or force an immediate execution on anything that matters. Assignments and exclusions let you apply a policy broadly (to a host group) while still carving specific hosts out of it.
