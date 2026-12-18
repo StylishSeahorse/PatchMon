@@ -12,8 +12,8 @@ import (
 )
 
 const createDockerAction = `-- name: CreateDockerAction :exec
-INSERT INTO docker_actions (id, host_id, action, target, target_name, status, requested_by_user_id, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, 'queued', $6, NOW(), NOW())
+INSERT INTO docker_actions (id, host_id, action, target, target_name, status, requested_by_user_id, policy_name, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7, NOW(), NOW())
 `
 
 type CreateDockerActionParams struct {
@@ -23,6 +23,7 @@ type CreateDockerActionParams struct {
 	Target            string  `json:"target"`
 	TargetName        string  `json:"target_name"`
 	RequestedByUserID *string `json:"requested_by_user_id"`
+	PolicyName        *string `json:"policy_name"`
 }
 
 func (q *Queries) CreateDockerAction(ctx context.Context, arg CreateDockerActionParams) error {
@@ -33,6 +34,7 @@ func (q *Queries) CreateDockerAction(ctx context.Context, arg CreateDockerAction
 		arg.Target,
 		arg.TargetName,
 		arg.RequestedByUserID,
+		arg.PolicyName,
 	)
 	return err
 }
@@ -89,7 +91,7 @@ func (q *Queries) FinishDockerAction(ctx context.Context, arg FinishDockerAction
 }
 
 const getDockerActionByID = `-- name: GetDockerActionByID :one
-SELECT id, host_id, action, target, target_name, status, message, output, requested_by_user_id, created_at, started_at, completed_at, updated_at FROM docker_actions WHERE id = $1
+SELECT id, host_id, action, target, target_name, status, message, output, requested_by_user_id, created_at, started_at, completed_at, updated_at, policy_name FROM docker_actions WHERE id = $1
 `
 
 func (q *Queries) GetDockerActionByID(ctx context.Context, id string) (DockerAction, error) {
@@ -109,13 +111,14 @@ func (q *Queries) GetDockerActionByID(ctx context.Context, id string) (DockerAct
 		&i.StartedAt,
 		&i.CompletedAt,
 		&i.UpdatedAt,
+		&i.PolicyName,
 	)
 	return i, err
 }
 
 const listDockerActions = `-- name: ListDockerActions :many
 SELECT da.id, da.host_id, da.action, da.target, da.target_name, da.status, da.message, da.output,
-       da.created_at, da.started_at, da.completed_at,
+       da.created_at, da.started_at, da.completed_at, da.policy_name,
        COALESCE(NULLIF(h.friendly_name, ''), h.hostname, '')::text AS host_name,
        u.username AS requested_by_username
 FROM docker_actions da
@@ -145,6 +148,7 @@ type ListDockerActionsRow struct {
 	CreatedAt           pgtype.Timestamp `json:"created_at"`
 	StartedAt           pgtype.Timestamp `json:"started_at"`
 	CompletedAt         pgtype.Timestamp `json:"completed_at"`
+	PolicyName          *string          `json:"policy_name"`
 	HostName            string           `json:"host_name"`
 	RequestedByUsername *string          `json:"requested_by_username"`
 }
@@ -170,6 +174,7 @@ func (q *Queries) ListDockerActions(ctx context.Context, arg ListDockerActionsPa
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.CompletedAt,
+			&i.PolicyName,
 			&i.HostName,
 			&i.RequestedByUsername,
 		); err != nil {

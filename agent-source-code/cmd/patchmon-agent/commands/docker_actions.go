@@ -19,6 +19,7 @@ const (
 	dockerActionPullImage       = "pull_image"
 
 	dockerActionTimeout     = 30 * time.Minute
+	dockerActionPatchWait   = 90 * time.Minute
 	maxDockerActionOutput   = 64 << 10
 	maxDockerActionImageLen = 512
 )
@@ -35,6 +36,10 @@ var (
 	// can fail while the server restarts, for example when the container being
 	// updated is PatchMon itself.
 	dockerActionStatusRetries = []time.Duration{0, 5 * time.Second, 15 * time.Second, 45 * time.Second}
+
+	// patchRunPollInterval is how often a Docker action waiting for a patch
+	// run checks whether it has finished.
+	patchRunPollInterval = 10 * time.Second
 )
 
 // dockerActionRequest is a server request to change a container or image.
@@ -90,6 +95,12 @@ func runDockerAction(ctx context.Context, req dockerActionRequest) {
 	report := func(status, message string) {
 		sendDockerActionStatus(ctx, reporter, req.ID, status, message, log.String())
 	}
+	// A package upgrade can restart the Docker daemon, so never recreate a
+	// container while a patch run is in progress on this host.
+	if !waitForPatchRuns(ctx, dockerActionPatchWait) {
+		report("failed", "A patch run on this host did not finish in time, so the container was left alone")
+		return
+	}
 	// The request may have waited behind other actions. If the server has
 	// given up on it meanwhile, leave the container alone: the UI already
 	// shows it as failed.
@@ -128,6 +139,33 @@ func runDockerAction(ctx context.Context, req dockerActionRequest) {
 		uploadDockerInventory(ctx)
 		dockerImageCheck.Run(ctx)
 	}()
+}
+
+// waitForPatchRuns blocks until no patch run is active, or reports false once
+// limit passes or ctx ends.
+func waitForPatchRuns(ctx context.Context, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	logged := false
+	for {
+		patchUpdateMu.Lock()
+		active := activePatchRuns
+		patchUpdateMu.Unlock()
+		if active == 0 {
+			return true
+		}
+		if !logged {
+			logger.Info("Docker action waiting for the patch run on this host to finish")
+			logged = true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(patchRunPollInterval):
+		}
+	}
 }
 
 // dockerUpdater is the part of docker.Updater an action needs.

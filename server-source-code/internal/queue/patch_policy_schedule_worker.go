@@ -131,7 +131,7 @@ func (h *PatchPolicyScheduleHandler) runPolicy(ctx context.Context, d *database.
 		return
 	}
 
-	hostIDs, err := h.targetHostIDs(ctx, d, p)
+	hostIDs, governed, err := h.targetHostIDs(ctx, d, p)
 	if err != nil {
 		h.log.Error("patch_policy_schedule: resolve target hosts", "policy_id", p.ID, "error", err)
 		return
@@ -142,17 +142,28 @@ func (h *PatchPolicyScheduleHandler) runPolicy(ctx context.Context, d *database.
 			started++
 		}
 	}
+	if p.DockerAutoUpdate {
+		enqueuePolicyDockerUpdates(h.qc, h.log, tenantHost, p.ID, p.Name, governed, now)
+	}
 	h.log.Info("patch_policy_schedule: dispatched", "policy_id", p.ID, "policy", p.Name,
-		"hosts", len(hostIDs), "runs_started", started, "next", next)
+		"hosts", len(hostIDs), "runs_started", started, "docker_hosts", dockerHostCount(p, governed), "next", next)
 }
 
-// targetHostIDs returns the connected hosts with outdated packages for which p
-// is the effective policy, in a stable order. Resolving the effective policy
-// per host applies the same precedence and exclusions as a manual run.
-func (h *PatchPolicyScheduleHandler) targetHostIDs(ctx context.Context, d *database.DB, p db.PatchPolicy) ([]string, error) {
+func dockerHostCount(p db.PatchPolicy, governed []string) int {
+	if !p.DockerAutoUpdate {
+		return 0
+	}
+	return len(governed)
+}
+
+// targetHostIDs returns, in a stable order, the connected hosts for which p is
+// the effective policy (governed) and those of them with outdated packages
+// (patchable). Resolving the effective policy per host applies the same
+// precedence and exclusions as a manual run.
+func (h *PatchPolicyScheduleHandler) targetHostIDs(ctx context.Context, d *database.DB, p db.PatchPolicy) (patchable, governed []string, err error) {
 	assignments, err := d.Queries.ListPatchPolicyAssignmentsByPolicy(ctx, p.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	candidates := map[string]struct{}{}
 	for _, a := range assignments {
@@ -162,7 +173,7 @@ func (h *PatchPolicyScheduleHandler) targetHostIDs(ctx context.Context, d *datab
 		case "host_group":
 			ids, err := d.Queries.ListHostIDsInGroup(ctx, a.TargetID)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for _, id := range ids {
 				candidates[id] = struct{}{}
@@ -170,27 +181,38 @@ func (h *PatchPolicyScheduleHandler) targetHostIDs(ctx context.Context, d *datab
 		}
 	}
 	if len(candidates) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ids := make([]string, 0, len(candidates))
 	for id := range candidates {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	patchable, err := d.Queries.ListPatchableHostIDsByIDs(ctx, ids)
+	connected, err := d.Queries.ListActiveHostIDsByIDs(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []string
-	for _, id := range patchable {
+	outdated, err := d.Queries.ListPatchableHostIDsByIDs(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	hasOutdated := make(map[string]bool, len(outdated))
+	for _, id := range outdated {
+		hasOutdated[id] = true
+	}
+	for _, id := range connected {
 		eff, err := h.patchPolicies.ResolveEffectivePolicy(ctx, id)
 		if err != nil || eff == nil || eff.ID != p.ID {
 			continue
 		}
-		out = append(out, id)
+		governed = append(governed, id)
+		if hasOutdated[id] {
+			patchable = append(patchable, id)
+		}
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(governed)
+	sort.Strings(patchable)
+	return patchable, governed, nil
 }
 
 // startRun creates and enqueues a patch_all run for one host. It reports

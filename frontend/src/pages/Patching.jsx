@@ -1369,6 +1369,7 @@ function PoliciesTab() {
 		fixed_time_utc: "03:00",
 		recurrence: { ...DEFAULT_RECURRENCE },
 		auto_reboot: false,
+		docker_auto_update: false,
 	});
 	const [expandedPolicyId, setExpandedPolicyId] = useState(null);
 
@@ -1431,6 +1432,7 @@ function PoliciesTab() {
 			fixed_time_utc: "03:00",
 			recurrence: { ...DEFAULT_RECURRENCE },
 			auto_reboot: false,
+			docker_auto_update: false,
 		});
 
 	const openCreate = () => {
@@ -1449,6 +1451,7 @@ function PoliciesTab() {
 			fixed_time_utc: policy.fixed_time_utc || "03:00",
 			recurrence: parseRecurrenceCron(policy.recurrence_cron),
 			auto_reboot: policy.auto_reboot || false,
+			docker_auto_update: policy.docker_auto_update || false,
 		});
 		setShowModal(true);
 	};
@@ -1472,6 +1475,8 @@ function PoliciesTab() {
 				form.patch_delay_type === "fixed_time" ? form.fixed_time_utc : null,
 			recurrence_cron: buildRecurrenceCron(form.recurrence),
 			auto_reboot: form.recurrence.mode !== "none" && form.auto_reboot,
+			docker_auto_update:
+				form.recurrence.mode !== "none" && form.docker_auto_update,
 		};
 		if (editingPolicy) {
 			updateMutation.mutate({ id: editingPolicy.id, data: payload });
@@ -1578,6 +1583,7 @@ function PoliciesTab() {
 															orgTimezone,
 														)}
 														{policy.auto_reboot && " · reboots if needed"}
+														{policy.docker_auto_update && " · updates Docker"}
 														{policy.recurrence_next_run_at &&
 															` · next ${formatDate(policy.recurrence_next_run_at)}`}
 													</div>
@@ -1848,6 +1854,33 @@ function PoliciesTab() {
 												Applies to scheduled runs only. The host reboots one
 												minute after a successful run, and only if it reports a
 												pending reboot. Needs an agent updated to this release.
+											</span>
+										</span>
+									</label>
+								)}
+								{form.recurrence.mode !== "none" && (
+									<label className="flex items-start gap-2 text-sm text-secondary-700 dark:text-secondary-300">
+										<input
+											type="checkbox"
+											checked={form.docker_auto_update}
+											onChange={(e) =>
+												setForm((f) => ({
+													...f,
+													docker_auto_update: e.target.checked,
+												}))
+											}
+											className="mt-0.5"
+										/>
+										<span>
+											Also update Docker containers
+											<span className="block text-xs text-secondary-500 dark:text-secondary-400">
+												Updates every container with an update available or a
+												recreate pending on these hosts, after any patch run
+												finishes. Label a container{" "}
+												<code className="font-mono">
+													patchmon.auto-update=false
+												</code>{" "}
+												to leave it out.
 											</span>
 										</span>
 									</label>

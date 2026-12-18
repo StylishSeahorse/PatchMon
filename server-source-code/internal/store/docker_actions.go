@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/PatchMon/PatchMon/server-source-code/internal/db"
+	"github.com/PatchMon/PatchMon/server-source-code/internal/models"
 	"github.com/PatchMon/PatchMon/server-source-code/internal/pgtime"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -51,7 +54,8 @@ func (s *DockerStore) failStaleActions(ctx context.Context) error {
 }
 
 // CreateAction records a queued action and returns its ID.
-func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, targetName string, requestedBy *string) (string, error) {
+// policyName is set for an action a policy's schedule started.
+func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, targetName string, requestedBy, policyName *string) (string, error) {
 	if err := s.failStaleActions(ctx); err != nil {
 		return "", err
 	}
@@ -63,6 +67,7 @@ func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, 
 		Target:            target,
 		TargetName:        targetName,
 		RequestedByUserID: requestedBy,
+		PolicyName:        policyName,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == activeDockerActionIndex {
@@ -153,4 +158,59 @@ func (s *DockerStore) HostHasImage(ctx context.Context, hostID, imageID string) 
 		}
 	}
 	return false, nil
+}
+
+// AutoUpdateOptOutLabel set to "false" on a container keeps scheduled Docker
+// updates away from it. Manual updates still work.
+const AutoUpdateOptOutLabel = "patchmon.auto-update"
+
+// autoUpdateOptedOut reports whether a container's labels opt it out.
+func autoUpdateOptedOut(labels models.JSON) bool {
+	if len(labels) == 0 {
+		return false
+	}
+	var m map[string]string
+	if json.Unmarshal(labels, &m) != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(m[AutoUpdateOptOutLabel])) {
+	case "false", "0", "no", "off":
+		return true
+	}
+	return false
+}
+
+// ContainersToAutoUpdate returns the containers on a host that a scheduled
+// Docker update should update: those with an update available or waiting to
+// be recreated on a newer image, minus those opted out by label.
+func (s *DockerStore) ContainersToAutoUpdate(ctx context.Context, hostID string) ([]models.DockerContainer, error) {
+	d := s.db.DB(ctx)
+	rows, err := d.Queries.GetContainersByHostID(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	containers := convertContainers(rows)
+	if err := annotateContainers(ctx, d.Queries, containers); err != nil {
+		return nil, err
+	}
+	var out []models.DockerContainer
+	for _, c := range containers {
+		if c.UpdateStatus != ImageStatusUpdateAvailable && c.UpdateStatus != ImageStatusRecreateNeeded {
+			continue
+		}
+		if autoUpdateOptedOut(c.Labels) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// HostAPIID returns the API ID the host's agent connects with.
+func (s *DockerStore) HostAPIID(ctx context.Context, hostID string) (string, error) {
+	h, err := s.db.DB(ctx).Queries.GetHostByID(ctx, hostID)
+	if err != nil {
+		return "", err
+	}
+	return h.ApiID, nil
 }

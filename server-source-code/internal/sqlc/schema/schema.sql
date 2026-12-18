@@ -518,7 +518,8 @@ CREATE TABLE IF NOT EXISTS docker_actions (
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at TIMESTAMP(3),
     completed_at TIMESTAMP(3),
-    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    policy_name TEXT
 );
 
 -- docker_image_checks
@@ -757,6 +758,7 @@ CREATE TABLE IF NOT EXISTS patch_policies (
     recurrence_next_run_at TIMESTAMP(3),
     recurrence_last_run_at TIMESTAMP(3),
     auto_reboot BOOLEAN NOT NULL DEFAULT false,
+    docker_auto_update BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP(3) NOT NULL
 );

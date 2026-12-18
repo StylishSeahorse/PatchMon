@@ -2135,6 +2135,8 @@ A host is skipped for that occurrence when:
 
 **Rebooting after patching.** Tick **Reboot after patching if the host needs it** to have scheduled runs restart the host. After a run succeeds, the agent checks whether the host reports a pending reboot (the same check behind the "reboot required" flag on the host page) and, only if it does, schedules a reboot one minute later, with a notice to logged-in users. A run that fails, is stopped, or leaves nothing pending does not reboot. This applies only to runs the schedule starts; manual runs and dry-runs never reboot. It works on Linux, FreeBSD and Windows hosts. Agents older than the release that added this simply patch and do not reboot. Turning the schedule off also turns auto-reboot off.
 
+**Updating Docker containers.** Tick **Also update Docker containers** to have each scheduled run also update the Docker containers on the policy's hosts. It covers every container whose status is **Update available** or **Recreate needed**, using the same pull-and-recreate, with rollback, as the **Update** button (see [Updating Containers and Images](#updating-containers-and-images)). It runs on every connected host the policy applies to, whether or not the host has outdated packages. The container updates are sent two minutes after the patch runs, and the agent holds them until any patch run on the host has finished, so a package upgrade that restarts Docker never interrupts a container update. Add the label `patchmon.auto-update=false` to a container to leave it out of scheduled updates; you can still update it by hand. Recent updates shows these updates as started by the policy. Turning the schedule off also turns this off.
+
 **Timing.**
 
 - The schedule is read in the organization timezone (the same resolution order as fixed-time policies). The cron minute and hour must be single numbers, so a policy patches at most once per day.
@@ -2143,7 +2145,7 @@ A host is skipped for that occurrence when:
 - A time that does not exist on a spring-forward day (for example `01:30` in London on the last Sunday of March) is skipped for that day.
 - Changing the organization timezone takes effect from the next occurrence after the one already scheduled. Re-save the policy to recompute it immediately.
 
-**API.** `POST /patching/policies` and `PUT /patching/policies/:id` accept `recurrence_cron` (a 5-field cron string, or `null` to turn it off) and `auto_reboot` (boolean). On `PUT`, leaving a field out keeps its stored value. Responses include `recurrence_cron`, `recurrence_next_run_at`, `recurrence_last_run_at` and `auto_reboot`.
+**API.** `POST /patching/policies` and `PUT /patching/policies/:id` accept `recurrence_cron` (a 5-field cron string, or `null` to turn it off), `auto_reboot` and `docker_auto_update` (booleans). On `PUT`, leaving a field out keeps its stored value. Responses include `recurrence_cron`, `recurrence_next_run_at`, `recurrence_last_run_at`, `auto_reboot` and `docker_auto_update`.
 
 ---
 
@@ -2947,6 +2949,10 @@ Things to know:
 - **Compose stacks.** A Compose-managed container keeps its Compose labels and stays part of its project. If you later change the stack's `compose.yaml`, run `docker compose up -d` as usual; Compose may recreate the container once more.
 - **Containers sharing a network namespace.** Containers started with `--network container:<name>` pointing at the updated container lose their network until they are restarted.
 - **One at a time.** Each host's agent runs one update or pull at a time, in the order they arrive. A second request for the same container or image is refused while the first is queued or running.
+
+#### Scheduled updates
+
+To update containers on a schedule rather than by hand, tick **Also update Docker containers** on a patch policy that has a **Repeat** schedule, and assign the policy to the hosts. At each scheduled time PatchMon updates every container on those hosts showing **Update available** or **Recreate needed**. Containers labelled `patchmon.auto-update=false` are left out. See [Recurring Runs](#recurring-runs) for details.
 
 #### Pull an image
 

@@ -56,6 +56,12 @@ func (s *PatchPoliciesStore) SetAutoReboot(ctx context.Context, id string, autoR
 	return s.db.DB(ctx).Queries.SetPatchPolicyAutoReboot(ctx, db.SetPatchPolicyAutoRebootParams{ID: id, AutoReboot: autoReboot})
 }
 
+// SetDockerAutoUpdate sets whether scheduled runs of a policy also update the
+// Docker containers on its hosts that have a newer image.
+func (s *PatchPoliciesStore) SetDockerAutoUpdate(ctx context.Context, id string, enabled bool) error {
+	return s.db.DB(ctx).Queries.SetPatchPolicyDockerAutoUpdate(ctx, db.SetPatchPolicyDockerAutoUpdateParams{ID: id, DockerAutoUpdate: enabled})
+}
+
 // SetRecurrence sets or clears (expr nil) the recurring schedule of a policy.
 // tz is the organisation timezone the schedule is read in.
 func (s *PatchPoliciesStore) SetRecurrence(ctx context.Context, id string, expr *string, tz string) error {

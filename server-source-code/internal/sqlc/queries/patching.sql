@@ -333,6 +333,12 @@ UPDATE patch_policies
 SET recurrence_cron = sqlc.narg('recurrence_cron'), recurrence_next_run_at = sqlc.narg('recurrence_next_run_at'), updated_at = NOW()
 WHERE id = sqlc.arg('id');
 
+-- name: SetPatchPolicyDockerAutoUpdate :exec
+UPDATE patch_policies SET docker_auto_update = sqlc.arg('docker_auto_update'), updated_at = NOW() WHERE id = sqlc.arg('id');
+
+-- name: ListActiveHostIDsByIDs :many
+SELECT h.id FROM hosts h WHERE h.id = ANY($1::text[]) AND h.status = 'active';
+
 -- name: SetPatchPolicyAutoReboot :exec
 UPDATE patch_policies SET auto_reboot = sqlc.arg('auto_reboot'), updated_at = NOW() WHERE id = sqlc.arg('id');
 

@@ -187,6 +187,7 @@ type DockerAction struct {
 	StartedAt         pgtype.Timestamp `json:"started_at"`
 	CompletedAt       pgtype.Timestamp `json:"completed_at"`
 	UpdatedAt         pgtype.Timestamp `json:"updated_at"`
+	PolicyName        *string          `json:"policy_name"`
 }
 
 type DockerContainer struct {
@@ -503,6 +504,7 @@ type PatchPolicy struct {
 	RecurrenceNextRunAt pgtype.Timestamp `json:"recurrence_next_run_at"`
 	RecurrenceLastRunAt pgtype.Timestamp `json:"recurrence_last_run_at"`
 	AutoReboot          bool             `json:"auto_reboot"`
+	DockerAutoUpdate    bool             `json:"docker_auto_update"`
 	CreatedAt           pgtype.Timestamp `json:"created_at"`
 	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
 }

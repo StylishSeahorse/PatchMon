@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"patchmon-agent/internal/config"
 	"patchmon-agent/internal/integrations/docker"
@@ -159,5 +160,37 @@ func TestRunDockerActionReportsOutcome(t *testing.T) {
 	want := []string{"running:", "failed:The Docker integration is turned off on this host"}
 	if !slices.Equal(*got, want) {
 		t.Fatalf("statuses = %q, want %q", *got, want)
+	}
+}
+
+func TestWaitForPatchRuns(t *testing.T) {
+	prevPoll := patchRunPollInterval
+	patchRunPollInterval = 5 * time.Millisecond
+	t.Cleanup(func() { patchRunPollInterval = prevPoll })
+
+	if !waitForPatchRuns(context.Background(), time.Second) {
+		t.Fatal("waited with no patch run active")
+	}
+
+	end, ok := beginPatchRun()
+	if !ok {
+		t.Fatal("could not start a patch run")
+	}
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		end()
+	}()
+	start := time.Now()
+	if !waitForPatchRuns(context.Background(), time.Second) {
+		t.Fatal("gave up although the patch run ended")
+	}
+	if time.Since(start) < 25*time.Millisecond {
+		t.Fatal("did not wait for the patch run")
+	}
+
+	end, _ = beginPatchRun()
+	defer end()
+	if waitForPatchRuns(context.Background(), 20*time.Millisecond) {
+		t.Fatal("reported done while a patch run was still active")
 	}
 }

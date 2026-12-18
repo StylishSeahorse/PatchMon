@@ -2,7 +2,7 @@ package handler
 
 import "testing"
 
-func TestUpdateAutoReboot(t *testing.T) {
+func TestUpdateScheduledOnlyFlag(t *testing.T) {
 	t.Parallel()
 	yes, no := true, false
 	cron := "0 3 * * 1"
@@ -23,7 +23,7 @@ func TestUpdateAutoReboot(t *testing.T) {
 		{"clearing the schedule beats an enable request", true, nil, &yes, false, true},
 	}
 	for _, c := range cases {
-		value, change := updateAutoReboot(c.recurrencePresent, c.recurrence, c.requested)
+		value, change := updateScheduledOnlyFlag(c.recurrencePresent, c.recurrence, c.requested)
 		if value != c.wantValue || change != c.wantChange {
 			t.Errorf("%s: got (%v, %v), want (%v, %v)", c.name, value, change, c.wantValue, c.wantChange)
 		}

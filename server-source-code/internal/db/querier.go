@@ -494,6 +494,7 @@ type Querier interface {
 	InsertUpdateHistory(ctx context.Context, arg InsertUpdateHistoryParams) error
 	ListActiveAlertsByType(ctx context.Context, type_ string) ([]ListActiveAlertsByTypeRow, error)
 	ListActiveComplianceScans(ctx context.Context) ([]ListActiveComplianceScansRow, error)
+	ListActiveHostIDsByIDs(ctx context.Context, dollar_1 []string) ([]string, error)
 	ListActivePatchRuns(ctx context.Context) ([]ListActivePatchRunsRow, error)
 	ListActiveUsers(ctx context.Context) ([]User, error)
 	ListAgentActivity(ctx context.Context, arg ListAgentActivityParams) ([]ListAgentActivityRow, error)
@@ -609,6 +610,7 @@ type Querier interface {
 	SetHostPatchRebootPending(ctx context.Context, arg SetHostPatchRebootPendingParams) error
 	SetNewsletterSubscribed(ctx context.Context, id string) error
 	SetPatchPolicyAutoReboot(ctx context.Context, arg SetPatchPolicyAutoRebootParams) error
+	SetPatchPolicyDockerAutoUpdate(ctx context.Context, arg SetPatchPolicyDockerAutoUpdateParams) error
 	// patch_policy recurrence (scheduled, recurring patch runs)
 	SetPatchPolicyRecurrence(ctx context.Context, arg SetPatchPolicyRecurrenceParams) error
 	SetPatchRunPolicySnapshot(ctx context.Context, arg SetPatchRunPolicySnapshotParams) error

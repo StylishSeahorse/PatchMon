@@ -157,6 +157,7 @@ func Mux(opts MuxOpts) *asynq.ServeMux {
 	mux.Handle(TypeRunPatch, wrap(TypeRunPatch, NewRunPatchHandler(registry, patchRunsStore, opts.PoolCache, opts.QueueClient, log)))
 	patchPoliciesStore := store.NewPatchPoliciesStore(&hostctx.DBResolver{Default: db})
 	mux.Handle(TypePatchPolicyScheduleDispatch, wrap(TypePatchPolicyScheduleDispatch, NewPatchPolicyScheduleHandler(db, opts.PoolCache, patchRunsStore, patchPoliciesStore, opts.QueueClient, log)))
+	mux.Handle(TypePolicyDockerUpdate, wrap(TypePolicyDockerUpdate, NewPolicyDockerUpdateHandler(opts.PoolCache, store.NewDockerStore(&hostctx.DBResolver{Default: db}), registry, log)))
 	mux.Handle(TypeMetricsSend, wrap(TypeMetricsSend, NewMetricsSendHandler(db, opts.PoolCache, opts.ServerVersion, log)))
 	return mux
 }

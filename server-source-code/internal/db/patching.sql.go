@@ -272,7 +272,7 @@ func (q *Queries) ExistsPatchPolicyExclusion(ctx context.Context, arg ExistsPatc
 }
 
 const getDirectPatchPolicyAssignment = `-- name: GetDirectPatchPolicyAssignment :one
-SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.recurrence_cron, pp.recurrence_next_run_at, pp.recurrence_last_run_at, pp.auto_reboot, pp.created_at, pp.updated_at FROM patch_policy_assignments ppa
+SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.recurrence_cron, pp.recurrence_next_run_at, pp.recurrence_last_run_at, pp.auto_reboot, pp.docker_auto_update, pp.created_at, pp.updated_at FROM patch_policy_assignments ppa
 JOIN patch_policies pp ON ppa.patch_policy_id = pp.id
 WHERE ppa.target_type = 'host' AND ppa.target_id = $1
 ORDER BY ppa.created_at ASC
@@ -295,6 +295,7 @@ func (q *Queries) GetDirectPatchPolicyAssignment(ctx context.Context, targetID s
 		&i.RecurrenceNextRunAt,
 		&i.RecurrenceLastRunAt,
 		&i.AutoReboot,
+		&i.DockerAutoUpdate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -344,7 +345,7 @@ func (q *Queries) GetPatchPolicyAssignmentByID(ctx context.Context, id string) (
 }
 
 const getPatchPolicyByGroupAssignment = `-- name: GetPatchPolicyByGroupAssignment :one
-SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.recurrence_cron, pp.recurrence_next_run_at, pp.recurrence_last_run_at, pp.auto_reboot, pp.created_at, pp.updated_at FROM patch_policy_assignments ppa
+SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.recurrence_cron, pp.recurrence_next_run_at, pp.recurrence_last_run_at, pp.auto_reboot, pp.docker_auto_update, pp.created_at, pp.updated_at FROM patch_policy_assignments ppa
 JOIN patch_policies pp ON ppa.patch_policy_id = pp.id
 WHERE ppa.target_type = 'host_group' AND ppa.target_id = $1
 ORDER BY ppa.created_at ASC
@@ -366,6 +367,7 @@ func (q *Queries) GetPatchPolicyByGroupAssignment(ctx context.Context, targetID 
 		&i.RecurrenceNextRunAt,
 		&i.RecurrenceLastRunAt,
 		&i.AutoReboot,
+		&i.DockerAutoUpdate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -373,7 +375,7 @@ func (q *Queries) GetPatchPolicyByGroupAssignment(ctx context.Context, targetID 
 }
 
 const getPatchPolicyByID = `-- name: GetPatchPolicyByID :one
-SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, created_at, updated_at FROM patch_policies WHERE id = $1
+SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, docker_auto_update, created_at, updated_at FROM patch_policies WHERE id = $1
 `
 
 func (q *Queries) GetPatchPolicyByID(ctx context.Context, id string) (PatchPolicy, error) {
@@ -391,6 +393,7 @@ func (q *Queries) GetPatchPolicyByID(ctx context.Context, id string) (PatchPolic
 		&i.RecurrenceNextRunAt,
 		&i.RecurrenceLastRunAt,
 		&i.AutoReboot,
+		&i.DockerAutoUpdate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -527,6 +530,30 @@ func (q *Queries) HostHasActivePatchRun(ctx context.Context, hostID string) (boo
 	return exists, err
 }
 
+const listActiveHostIDsByIDs = `-- name: ListActiveHostIDsByIDs :many
+SELECT h.id FROM hosts h WHERE h.id = ANY($1::text[]) AND h.status = 'active'
+`
+
+func (q *Queries) ListActiveHostIDsByIDs(ctx context.Context, dollar_1 []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listActiveHostIDsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActivePatchRuns = `-- name: ListActivePatchRuns :many
 SELECT pr.id, pr.host_id, pr.job_id, pr.patch_type, pr.package_name, pr.package_names, pr.status, pr.shell_output, pr.error_message, pr.started_at, pr.completed_at, pr.scheduled_at, pr.triggered_by_user_id, pr.approved_by_user_id, pr.dry_run, pr.packages_affected, pr.policy_id, pr.policy_name, pr.policy_snapshot, pr.validation_run_id, pr.created_at, pr.updated_at, pr.reboot_required, pr.windows_include_updates, pr.windows_include_apps, h.friendly_name AS host_friendly_name, h.hostname AS host_hostname, h.os_type AS host_os_type, u.username AS triggered_by_username
 FROM patch_runs pr
@@ -643,7 +670,7 @@ func (q *Queries) ListHostIDsInGroup(ctx context.Context, hostGroupID string) ([
 }
 
 const listPatchPolicies = `-- name: ListPatchPolicies :many
-SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, created_at, updated_at FROM patch_policies ORDER BY name ASC
+SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, docker_auto_update, created_at, updated_at FROM patch_policies ORDER BY name ASC
 `
 
 // patch_policies
@@ -668,6 +695,7 @@ func (q *Queries) ListPatchPolicies(ctx context.Context) ([]PatchPolicy, error) 
 			&i.RecurrenceNextRunAt,
 			&i.RecurrenceLastRunAt,
 			&i.AutoReboot,
+			&i.DockerAutoUpdate,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -682,7 +710,7 @@ func (q *Queries) ListPatchPolicies(ctx context.Context) ([]PatchPolicy, error) 
 }
 
 const listPatchPoliciesRecurrenceDue = `-- name: ListPatchPoliciesRecurrenceDue :many
-SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, created_at, updated_at FROM patch_policies
+SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, docker_auto_update, created_at, updated_at FROM patch_policies
 WHERE recurrence_cron IS NOT NULL AND recurrence_next_run_at IS NOT NULL AND recurrence_next_run_at <= $1
 ORDER BY recurrence_next_run_at ASC
 `
@@ -708,6 +736,7 @@ func (q *Queries) ListPatchPoliciesRecurrenceDue(ctx context.Context, dueBefore 
 			&i.RecurrenceNextRunAt,
 			&i.RecurrenceLastRunAt,
 			&i.AutoReboot,
+			&i.DockerAutoUpdate,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -722,7 +751,7 @@ func (q *Queries) ListPatchPoliciesRecurrenceDue(ctx context.Context, dueBefore 
 }
 
 const listPatchPoliciesWithRecurrence = `-- name: ListPatchPoliciesWithRecurrence :many
-SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, created_at, updated_at FROM patch_policies WHERE recurrence_cron IS NOT NULL
+SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, recurrence_cron, recurrence_next_run_at, recurrence_last_run_at, auto_reboot, docker_auto_update, created_at, updated_at FROM patch_policies WHERE recurrence_cron IS NOT NULL
 `
 
 func (q *Queries) ListPatchPoliciesWithRecurrence(ctx context.Context) ([]PatchPolicy, error) {
@@ -746,6 +775,7 @@ func (q *Queries) ListPatchPoliciesWithRecurrence(ctx context.Context) ([]PatchP
 			&i.RecurrenceNextRunAt,
 			&i.RecurrenceLastRunAt,
 			&i.AutoReboot,
+			&i.DockerAutoUpdate,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -2177,6 +2207,20 @@ type SetPatchPolicyAutoRebootParams struct {
 
 func (q *Queries) SetPatchPolicyAutoReboot(ctx context.Context, arg SetPatchPolicyAutoRebootParams) error {
 	_, err := q.db.Exec(ctx, setPatchPolicyAutoReboot, arg.AutoReboot, arg.ID)
+	return err
+}
+
+const setPatchPolicyDockerAutoUpdate = `-- name: SetPatchPolicyDockerAutoUpdate :exec
+UPDATE patch_policies SET docker_auto_update = $1, updated_at = NOW() WHERE id = $2
+`
+
+type SetPatchPolicyDockerAutoUpdateParams struct {
+	DockerAutoUpdate bool   `json:"docker_auto_update"`
+	ID               string `json:"id"`
+}
+
+func (q *Queries) SetPatchPolicyDockerAutoUpdate(ctx context.Context, arg SetPatchPolicyDockerAutoUpdateParams) error {
+	_, err := q.db.Exec(ctx, setPatchPolicyDockerAutoUpdate, arg.DockerAutoUpdate, arg.ID)
 	return err
 }
 

@@ -68,7 +68,11 @@ export default function DockerActionsList({ hostId, limit = 10 }) {
 									</span>
 									<span className="ml-auto text-xs text-secondary-500 dark:text-secondary-400">
 										{formatRelativeTime(a.created_at)}
-										{a.requested_by ? ` by ${a.requested_by}` : ""}
+										{a.requested_by
+											? ` by ${a.requested_by}`
+											: a.policy_name
+												? ` by policy ${a.policy_name}`
+												: ""}
 									</span>
 								</button>
 								{a.message && (

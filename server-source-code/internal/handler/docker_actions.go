@@ -1,21 +1,19 @@
 package handler
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strconv"
 
 	"github.com/PatchMon/PatchMon/server-source-code/internal/db"
+	"github.com/PatchMon/PatchMon/server-source-code/internal/dockeractions"
 	"github.com/PatchMon/PatchMon/server-source-code/internal/middleware"
 	"github.com/PatchMon/PatchMon/server-source-code/internal/models"
 	"github.com/PatchMon/PatchMon/server-source-code/internal/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -25,8 +23,6 @@ const (
 	defaultDockerActions   = 50
 	maxDockerActions       = 200
 )
-
-var dockerContainerIDRe = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
 
 // UpdateContainer handles POST /docker/containers/:id/update. It asks the
 // container's agent to pull the container's image and recreate the container
@@ -41,7 +37,7 @@ func (h *DockerHandler) UpdateContainer(w http.ResponseWriter, r *http.Request) 
 		Error(w, http.StatusNotFound, "Container not found")
 		return
 	}
-	if !dockerContainerIDRe.MatchString(c.ContainerID) {
+	if !dockeractions.ContainerIDRe.MatchString(c.ContainerID) {
 		Error(w, http.StatusBadRequest, "This container's Docker ID is not one PatchMon can send to the agent")
 		return
 	}
@@ -103,35 +99,33 @@ func (h *DockerHandler) startAction(w http.ResponseWriter, r *http.Request, host
 		Error(w, http.StatusNotFound, "Host not found")
 		return
 	}
-	if h.registry == nil || !h.registry.IsConnected(host.ApiID) {
-		Error(w, http.StatusConflict, fmt.Sprintf("The agent on %s is not connected", dockerHostName(host)))
-		return
-	}
 
 	var requestedBy *string
 	if userID, _ := r.Context().Value(middleware.UserIDKey).(string); userID != "" {
 		requestedBy = &userID
 	}
-	id, err := h.docker.CreateAction(r.Context(), host.ID, action, target, targetName, requestedBy)
-	if errors.Is(err, store.ErrDockerActionInProgress) {
+	var agents dockeractions.Agents
+	if h.registry != nil {
+		agents = h.registry
+	}
+	id, err := dockeractions.Start(r.Context(), h.docker, agents, dockeractions.Request{
+		HostID: host.ID, APIID: host.ApiID, Action: action, Target: target, TargetName: targetName,
+		Fields: fields, RequestedBy: requestedBy,
+	})
+	switch {
+	case errors.Is(err, dockeractions.ErrAgentOffline):
+		Error(w, http.StatusConflict, fmt.Sprintf("The agent on %s is not connected", dockerHostName(host)))
+		return
+	case errors.Is(err, store.ErrDockerActionInProgress):
 		Error(w, http.StatusConflict, fmt.Sprintf("%s already has an update queued or running on %s", targetName, dockerHostName(host)))
 		return
-	}
-	if err != nil {
+	case errors.Is(err, dockeractions.ErrSendFailed):
+		slog.Warn("docker action: send failed", "host_id", host.ID, "action_id", id, "error", err)
+		Error(w, http.StatusBadGateway, "Could not send the request to the agent")
+		return
+	case err != nil:
 		slog.Error("docker action: create failed", "host_id", host.ID, "action", action, "error", err)
 		Error(w, http.StatusInternalServerError, "Failed to create the action")
-		return
-	}
-
-	msg := map[string]string{"type": "docker_action", "action_id": id, "action": action}
-	for k, v := range fields {
-		msg[k] = v
-	}
-	payload, _ := json.Marshal(msg)
-	if err := h.registry.SendMessage(host.ApiID, websocket.TextMessage, payload); err != nil {
-		slog.Warn("docker action: send failed", "host_id", host.ID, "action_id", id, "error", err)
-		_, _ = h.docker.ReportAction(r.Context(), id, host.ID, store.DockerActionFailed, "Could not send the request to the agent", "")
-		Error(w, http.StatusBadGateway, "Could not send the request to the agent")
 		return
 	}
 
@@ -140,7 +134,7 @@ func (h *DockerHandler) startAction(w http.ResponseWriter, r *http.Request, host
 		JSON(w, http.StatusAccepted, map[string]interface{}{"id": id, "status": store.DockerActionQueued})
 		return
 	}
-	JSON(w, http.StatusAccepted, dockerActionJSON(a.ID, a.HostID, dockerHostName(host), a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, nil))
+	JSON(w, http.StatusAccepted, dockerActionJSON(a.ID, a.HostID, dockerHostName(host), a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, nil, a.PolicyName))
 }
 
 func dockerHostName(h *models.Host) string {
@@ -170,7 +164,7 @@ func (h *DockerHandler) ListActions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]interface{}, len(rows))
 	for i, a := range rows {
-		out[i] = dockerActionJSON(a.ID, a.HostID, a.HostName, a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, a.RequestedByUsername)
+		out[i] = dockerActionJSON(a.ID, a.HostID, a.HostName, a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, a.RequestedByUsername, a.PolicyName)
 	}
 	JSON(w, http.StatusOK, map[string]interface{}{"actions": out})
 }
@@ -191,7 +185,7 @@ func (h *DockerHandler) GetAction(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusNotFound, "Docker action not found")
 		return
 	}
-	JSON(w, http.StatusOK, dockerActionJSON(a.ID, a.HostID, "", a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, nil))
+	JSON(w, http.StatusOK, dockerActionJSON(a.ID, a.HostID, "", a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, nil, a.PolicyName))
 }
 
 // ReceiveActionStatus handles POST /docker/actions/:id/status from an agent.
@@ -243,7 +237,7 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
-func dockerActionJSON(id, hostID, hostName, action, target, targetName, status string, message *string, output string, created, started, completed pgtype.Timestamp, requestedBy *string) map[string]interface{} {
+func dockerActionJSON(id, hostID, hostName, action, target, targetName, status string, message *string, output string, created, started, completed pgtype.Timestamp, requestedBy, policyName *string) map[string]interface{} {
 	return map[string]interface{}{
 		"id":           id,
 		"host_id":      hostID,
@@ -258,5 +252,6 @@ func dockerActionJSON(id, hostID, hostName, action, target, targetName, status s
 		"started_at":   pgTimeToISOPtr(started),
 		"completed_at": pgTimeToISOPtr(completed),
 		"requested_by": requestedBy,
+		"policy_name":  policyName,
 	}
 }

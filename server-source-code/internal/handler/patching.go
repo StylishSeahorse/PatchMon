@@ -1392,6 +1392,7 @@ func (h *PatchingHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 func addRecurrenceFields(resp map[string]interface{}, p *db.PatchPolicy) {
 	resp["recurrence_cron"] = p.RecurrenceCron
 	resp["auto_reboot"] = p.AutoReboot
+	resp["docker_auto_update"] = p.DockerAutoUpdate
 	resp["recurrence_next_run_at"] = nil
 	resp["recurrence_last_run_at"] = nil
 	if p.RecurrenceCron != nil && p.RecurrenceNextRunAt.Valid {
@@ -1402,10 +1403,11 @@ func addRecurrenceFields(resp map[string]interface{}, p *db.PatchPolicy) {
 	}
 }
 
-// updateAutoReboot decides whether an update changes auto_reboot and to what.
-// Clearing the recurring schedule clears it too, because only scheduled runs
-// reboot; otherwise it changes only when the client sent a value.
-func updateAutoReboot(recurrencePresent bool, recurrence *string, requested *bool) (value, change bool) {
+// updateScheduledOnlyFlag decides whether an update changes a setting that
+// applies only to scheduled runs (auto_reboot, docker_auto_update) and to what.
+// Clearing the recurring schedule clears it too; otherwise it changes only
+// when the client sent a value.
+func updateScheduledOnlyFlag(recurrencePresent bool, recurrence *string, requested *bool) (value, change bool) {
 	if recurrencePresent && recurrence == nil {
 		return false, true
 	}
@@ -1481,6 +1483,9 @@ func (h *PatchingHandler) CreatePolicy(w http.ResponseWriter, r *http.Request) {
 		// AutoReboot reboots hosts after a successful scheduled run when they
 		// report a pending reboot. Ignored for manual runs.
 		AutoReboot *bool `json:"auto_reboot"`
+		// DockerAutoUpdate also updates the hosts' Docker containers that have
+		// a newer image, at each scheduled run.
+		DockerAutoUpdate *bool `json:"docker_auto_update"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
@@ -1519,6 +1524,13 @@ func (h *PatchingHandler) CreatePolicy(w http.ResponseWriter, r *http.Request) {
 			if err := h.patchPolicies.SetAutoReboot(r.Context(), id, true); err != nil {
 				h.log.Error("patching: set policy auto reboot error", "policy_id", id, "error", err)
 				JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to set policy auto reboot"})
+				return
+			}
+		}
+		if body.DockerAutoUpdate != nil && *body.DockerAutoUpdate {
+			if err := h.patchPolicies.SetDockerAutoUpdate(r.Context(), id, true); err != nil {
+				h.log.Error("patching: set policy docker auto update error", "policy_id", id, "error", err)
+				JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to set policy Docker updates"})
 				return
 			}
 		}
@@ -1565,6 +1577,9 @@ func (h *PatchingHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		// AutoReboot: omitted keeps the stored value. Clearing the schedule
 		// also clears it, since only scheduled runs reboot.
 		AutoReboot *bool `json:"auto_reboot"`
+		// DockerAutoUpdate also updates the hosts' Docker containers that have
+		// a newer image, at each scheduled run.
+		DockerAutoUpdate *bool `json:"docker_auto_update"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		JSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
@@ -1596,10 +1611,17 @@ func (h *PatchingHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if autoReboot, ok := updateAutoReboot(recurrencePresent, recurrence, body.AutoReboot); ok {
+	if autoReboot, ok := updateScheduledOnlyFlag(recurrencePresent, recurrence, body.AutoReboot); ok {
 		if err := h.patchPolicies.SetAutoReboot(r.Context(), id, autoReboot); err != nil {
 			h.log.Error("patching: set policy auto reboot error", "policy_id", id, "error", err)
 			JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to set policy auto reboot"})
+			return
+		}
+	}
+	if dockerAuto, ok := updateScheduledOnlyFlag(recurrencePresent, recurrence, body.DockerAutoUpdate); ok {
+		if err := h.patchPolicies.SetDockerAutoUpdate(r.Context(), id, dockerAuto); err != nil {
+			h.log.Error("patching: set policy docker auto update error", "policy_id", id, "error", err)
+			JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to set policy Docker updates"})
 			return
 		}
 	}

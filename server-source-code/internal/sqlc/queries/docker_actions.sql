@@ -1,13 +1,13 @@
 -- name: CreateDockerAction :exec
-INSERT INTO docker_actions (id, host_id, action, target, target_name, status, requested_by_user_id, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, 'queued', $6, NOW(), NOW());
+INSERT INTO docker_actions (id, host_id, action, target, target_name, status, requested_by_user_id, policy_name, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7, NOW(), NOW());
 
 -- name: GetDockerActionByID :one
 SELECT * FROM docker_actions WHERE id = $1;
 
 -- name: ListDockerActions :many
 SELECT da.id, da.host_id, da.action, da.target, da.target_name, da.status, da.message, da.output,
-       da.created_at, da.started_at, da.completed_at,
+       da.created_at, da.started_at, da.completed_at, da.policy_name,
        COALESCE(NULLIF(h.friendly_name, ''), h.hostname, '')::text AS host_name,
        u.username AS requested_by_username
 FROM docker_actions da
