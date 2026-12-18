@@ -452,7 +452,7 @@ If you use Nginx Proxy Manager, enable "Websockets Support" on the proxy host en
 
 #### Server fails to start: database connection refused
 
-The server waits for the database health check before starting, but if it still fails:
+The server waits for the database health check before starting. It then retries its first connection to the database, and then to Redis, logging a `[startup] database not ready (attempt n/max)` or `[startup] redis not ready` line for each failure, up to `PM_DB_CONN_MAX_ATTEMPTS` times, `PM_DB_CONN_WAIT_INTERVAL` seconds apart. When the connection is refused this takes about a minute by default. Each attempt can also wait up to `DB_CONNECT_TIMEOUT` seconds, so a database or Redis that drops packets instead of refusing them can take several minutes (up to about six each with the defaults) before the server gives up. A wrong password, a database that does not exist or a certificate error stops it straight away. If it still fails:
 
 ```bash
 # Check that the database container is healthy
@@ -477,6 +477,16 @@ At startup the server logs a `connecting to redis` line whose `addr` field shows
 #### Server exits straight after "[migrate] applied successfully"
 
 The server stopped on a fatal startup error, most often Redis being unreachable or rejecting `REDIS_PASSWORD`. Fatal startup errors are always printed to the container output as a line starting `[fatal]`, even when `ENABLE_LOGGING=false`, so check `docker compose logs server` for it.
+
+#### In-browser RDP stops working after a host reboot (guacd shows `Exited`)
+
+On 2.1.6 and earlier, the server could exit when the host rebooted because the database was not yet accepting connections, and Docker then left `guacd` stopped, since it shares the server container's network. `docker compose ps -a` shows `guacd` as `Exited`. Bring it back with:
+
+```bash
+docker compose up -d
+```
+
+or `docker start <guacd container name>`. From 2.1.7 the server waits for the database and Redis at startup, so this no longer happens.
 
 #### Checking server logs
 
@@ -1985,11 +1995,50 @@ A strength meter and per-rule checklist underneath the password field show which
 
 #### What happens when you click Next
 
-The form is validated client-side first, then the server checks that no admin user already exists before accepting the submission. If somebody has already created an admin (for example because two people opened the wizard at the same time), you'll see `Admin users already exist. This endpoint is only for first-time setup.` The first person to submit wins; log in with those credentials instead.
+The form is validated client-side first, then the server checks that first-time setup has not already run on this install. Setup runs once. Afterwards the endpoint returns `Admin users already exist. This endpoint is only for first-time setup.` If you see that message, an account has already been created on this install: log in with it, or ask whoever created it.
 
 The admin user is created with role **`superadmin`**, which has every permission in the system. You can demote later or create narrower roles from **Settings → Users → Roles** once you're logged in.
 
 Keep at least one `superadmin`: only a `superadmin` can make someone an `admin`, and only a `superadmin` can use the **Admin** preset when creating a role. An `admin` can create roles and assign them only with permissions the `admin` role itself holds. See the admin guide's roles chapter for the full rules.
+
+In **Settings → Users**, and through the matching user-management API calls, PatchMon refuses to let you deactivate your own account. It also refuses to deactivate, demote or delete an active `superadmin` when no other active `superadmin` would remain, or an active `admin` when that would leave no active `admin` or `superadmin`.
+
+With `OIDC_SYNC_ROLES=true`, SSO sign-in sets each user's role from their identity provider groups, and that change is not subject to these checks. If `OIDC_SUPERADMIN_GROUP` is not set, SSO sign-in never demotes an existing `superadmin`; if it is set, a `superadmin` who is no longer in that group is demoted at their next SSO sign-in. Keep at least one `superadmin` who signs in with a local password rather than through SSO.
+
+#### Recovering administrator access {#recovering-administrator-access}
+
+If every administrator account has been lost (for example, all are deactivated, or nobody knows a superadmin password), recover access from the database. The commands below use the stock Docker Compose service name and credentials; adjust them for your deployment.
+
+1. Open a `psql` session on the PatchMon database:
+
+   ```bash
+   docker compose exec database psql -v ON_ERROR_STOP=1 -U patchmon_user -d patchmon_db
+   ```
+
+2. Pick an existing account to restore (`alice` below), then promote and reactivate it and turn off its two-factor authentication, so a lost authenticator does not keep you out:
+
+   ```sql
+   UPDATE users SET role = 'superadmin', is_active = true, updated_at = CURRENT_TIMESTAMP WHERE username = 'alice';
+   UPDATE users SET tfa_enabled = false, tfa_secret = NULL, tfa_backup_codes = NULL, updated_at = CURRENT_TIMESTAMP WHERE username = 'alice';
+   ```
+
+   Type `\q` to leave `psql`. An SSO-only account needs nothing more: it can now sign in through your identity provider.
+
+3. If nobody knows that account's password, set a new one. The password is read without being shown and handed to `psql` through an environment variable, so it never appears on a command line or in shell history. It needs `psql` 15 or later for `\getenv` (the stock image ships 17) and the `pgcrypto` extension, which needs a database role allowed to create extensions (the stock Compose user is):
+
+   ```bash
+   printf 'New password: '; stty -echo; read -r NEW_PASSWORD; stty echo; echo; export NEW_PASSWORD
+   docker compose exec -T -e NEW_PASSWORD database psql -v ON_ERROR_STOP=1 -U patchmon_user -d patchmon_db <<'SQL'
+   CREATE EXTENSION IF NOT EXISTS pgcrypto;
+   \getenv new_password NEW_PASSWORD
+   UPDATE users SET password_hash = crypt(:'new_password', gen_salt('bf', 12)), updated_at = CURRENT_TIMESTAMP WHERE username = 'alice';
+   SQL
+   unset NEW_PASSWORD
+   ```
+
+   This works in bash, zsh and sh. Check that `psql` prints `UPDATE 1`; `UPDATE 0` means the username did not match. If the `UPDATE` fails with an error, PostgreSQL may log the statement including the password, so set a different password once you are signed in.
+
+4. Sign in as that user, change the password from your profile, set up two-factor authentication again, and review **Settings → Users** for accounts you do not recognise.
 
 ---
 
@@ -2222,11 +2271,11 @@ All timeout values are in seconds unless otherwise noted.
 
 | Variable | Default | Required | Description |
 |----------|---------|----------|-------------|
-| `PM_DB_CONN_MAX_ATTEMPTS` | `30` | No | How many times the server will retry connecting to the database on startup before giving up. Useful in containerised environments where the database may not be ready immediately. |
-| `PM_DB_CONN_WAIT_INTERVAL` | `2` | No | Seconds to wait between each connection retry attempt on startup. |
+| `PM_DB_CONN_MAX_ATTEMPTS` | `30` | No | How many times the server tries to connect to the database, and then to Redis, at startup before giving up. The database wait runs before migrations, so a server started before PostgreSQL is ready (for example after a host reboot) waits instead of exiting. Connection refused, DNS lookup failures, timeouts, "the database system is starting up" and "too many clients" are retried; a wrong password, a missing database, a certificate error or a Redis authentication or permission error stops the server at once. |
+| `PM_DB_CONN_WAIT_INTERVAL` | `2` | No | Seconds to wait between startup connection attempts, for both the database and Redis. |
 | `DB_CONNECTION_LIMIT` | `30` | No | Maximum number of concurrent database connections in the pool. |
 | `DB_POOL_TIMEOUT` | `20` | No | Seconds to wait for an available connection from the pool before returning a timeout error. |
-| `DB_CONNECT_TIMEOUT` | `10` | No | Seconds to wait when establishing a new individual connection to PostgreSQL. |
+| `DB_CONNECT_TIMEOUT` | `10` | No | Seconds to wait when establishing a new individual connection to PostgreSQL. Also the limit for each startup connection attempt to the database and to Redis, so the startup wait can last up to `PM_DB_CONN_MAX_ATTEMPTS` × (`DB_CONNECT_TIMEOUT` + `PM_DB_CONN_WAIT_INTERVAL`) seconds when the address drops packets. |
 | `DB_IDLE_TIMEOUT` | `300` | No | Seconds an idle connection is kept open before being closed and removed from the pool. |
 | `DB_MAX_LIFETIME` | `1800` | No | Maximum lifetime in seconds of any connection in the pool, regardless of activity. Connections are recycled after this time to prevent stale connections. |
 | `DB_TRANSACTION_MAX_WAIT` | `10000` | No | Milliseconds to wait for a transaction to acquire a database lock before giving up. |
@@ -2254,7 +2303,7 @@ Settings for JWT tokens, browser sessions, account lockout, two-factor authentic
 | Variable | Default | Required | Description |
 |----------|---------|----------|-------------|
 | `JWT_SECRET` | _(none)_ | **Yes** | See [Required Variables](#1-required-variables). |
-| `JWT_EXPIRES_IN` | `1h` | No | How long an access token is valid. Accepts duration strings: `30m`, `1h`, `2h`, `1d`. The web interface renews the token automatically in the background, so a short value is not visible to signed-in users; it only controls how quickly a stolen token becomes useless. |
+| `JWT_EXPIRES_IN` | `1h` | No | How long an access token is valid. A whole number followed by `m`, `h` or `d`: `30m`, `1h`, `2h`, `1d`. Any other value (`60`, `90s`, `1 h`) is rejected when saved in Settings, and from the environment it falls back to `1h` with a warning in the server log. The web interface renews the token automatically in the background, so a short value is not visible to signed-in users; it only controls how quickly a stolen token becomes useless. |
 | `AUTH_BROWSER_SESSION_COOKIES` | `false` | No | When set to `true`, the `token` and `refresh_token` cookies are issued without a `Max-Age` attribute, making them session cookies that are cleared when the browser is closed rather than persisting across browser restarts. |
 
 #### Account Lockout
@@ -2980,10 +3029,10 @@ If you've pre-configured OIDC via environment variables before first boot:
 
 1. Set `OIDC_AUTO_CREATE_USERS=true`
 2. The setup wizard is automatically bypassed when OIDC with auto-create is enabled
-3. The **first user** to log in via OIDC is automatically promoted to **Super Admin**, regardless of group mapping, to ensure the system always has an admin
+3. The **first user** to log in via OIDC on an install with no accounts at all is automatically promoted to **Super Admin**, regardless of group mapping
 4. Subsequent OIDC users get roles based on group mapping or the default role as normal
 
-> **Note:** You do not need to configure group mapping for the first user. The auto-promotion happens because PatchMon detects no admin exists yet.
+> **Note:** You do not need to configure group mapping for the first user. The auto-promotion happens only while PatchMon has no user accounts of any kind; once one exists, every later OIDC user gets their role from group mapping or the default role.
 
 ---
 
@@ -3608,7 +3657,7 @@ No Save button is needed for the toggles at the top (except **Enable OIDC / SSO*
 
 - A PatchMon account is created automatically. The username comes from `preferred_username` (only the part before any `@`), or from the email prefix if that claim is not sent (e.g. `alice@contoso.com` becomes `alice`).
 - The role is determined by group membership; if no group matches, the **Default (fallback)** role is used.
-- If **no admin exists yet in PatchMon**, the very first OIDC user is automatically promoted to **Super Admin** regardless of groups, so you cannot lock yourself out.
+- If **PatchMon has no user accounts yet**, the very first OIDC user is automatically promoted to **Super Admin** regardless of groups, so you cannot lock yourself out.
 
 ---
 
@@ -3732,7 +3781,7 @@ The state cookie has a 10-minute TTL by default. If users take too long on the M
 
 The PatchMon agent is enrolled through the web UI's **Add Host** wizard. The wizard provisions a host record in the database, issues a one-time bootstrap token, and builds a ready-to-paste one-liner. Running that command on the target host downloads the platform-specific agent binary over an authenticated HTTPS channel, writes config and credentials, registers a system service, and opens a persistent WebSocket connection back to the server.
 
-This page covers the UI-driven install flow end to end. For everything that happens after the first check-in (CLI commands, service management, logs, updates), see [Managing the PatchMon Agent](#managing-the-patchmon-agent). For bulk enrolment on container hosts, see Proxmox LXC Auto-Enrollment Guide.
+This page covers the UI-driven install flow end to end. For everything that happens after the first check-in (CLI commands, service management, logs, updates), see [Managing the PatchMon Agent](#managing-the-patchmon-agent). For bulk enrolment on container hosts, see Proxmox LXC Auto-Enrollment Guide. To deploy the Windows agent to devices managed by Microsoft Intune, see the Intune chapter of the **API & Integrations Guide**.
 
 #### How it Works
 
@@ -4782,6 +4831,13 @@ patchmon-agent config show
   ```
 
   Re-running the install script is safe. On a machine managed by AppLocker or WDAC, an unsigned binary in `C:\Program Files\PatchMon` may be blocked by policy instead, which no exclusion will fix; check with `Get-AppLockerPolicy -Effective -Xml`.
+- **`Access is denied` on `config.yml`, `credentials.yml` or `patchmon-agent.log` after re-running the installer.** Installers from 2.1.4 to 2.1.8 left files that already existed in `C:\ProgramData\PatchMon\` with no permissions at all when run over an existing agent, so the agent could not read its config or rotate its log. Re-run the current install command, which resets those files to inherit the directory's permissions, or repair the host by hand from an elevated PowerShell:
+
+  ```powershell
+  icacls "C:\ProgramData\PatchMon\*" /reset /C
+  Restart-Service PatchMonAgent
+  ```
+- **Install stops after `Installing agent to ...` with `An object at the specified path C:\Users\XXXXX~1.XXX does not exist`.** Windows PowerShell 5.1 cannot delete a file through an 8.3 short `TEMP` path when the profile folder name contains a dot, such as `C:\Users\j.smith`. The current installer uses the long form of `TEMP`. With an older installer, set `$env:TEMP` and `$env:TMP` to the long path (`(Get-Item $env:TEMP).FullName`) in the same session, then re-run it.
 - **TLS errors against the PatchMon server.** Windows 10 pre-1903 defaults to TLS 1.0/1.1; the installer explicitly enables TLS 1.2 at the session level. For older hosts, update the .NET Framework or set the registry keys documented by Microsoft in the `SchUseStrongCrypto` KB article.
 
 ### Viewing Logs
@@ -5865,6 +5921,12 @@ docker_update_check:
 apk_secdb:
   # Default: true
   enabled: true
+
+# ─── Apt Download Retries ────────────────────────────────────────────
+# apt-based hosts only. Set from Settings → Agent Updates.
+apt:
+  # Default: true
+  disable_retries: true
 ```
 
 ### Parameters In Detail
@@ -6201,6 +6263,18 @@ The files are cached in `/var/cache/patchmon/apk-secdb/` and fetched again at mo
 
 Like `docker_update_check`, this block is **not server-pushable**: edit `config.yml` and restart the agent service to change it. The agent writes the block into `config.yml` with its current value whenever it saves its configuration.
 
+### Apt Download Retries (`apt`) {#apt-download-retries-apt}
+
+apt-based hosts (Debian, Ubuntu and derivatives) only, from agent 2.1.8. Other operating systems ignore this block.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `disable_retries` | Boolean | `true` | When `true`, PatchMon patch runs call `apt-get upgrade` and `apt-get --only-upgrade install` with `-o Acquire::Retries=0`. Set to `false` to restore apt's own retry behaviour. A missing key counts as `true`. |
+
+With retries off, apt does not retry a failed or redirected download, which protects PatchMon patch runs against CVE-2026-109518. A transient mirror failure then fails the patch run instead of being retried. `apt-get update` and dry runs keep apt's normal retries. The compliance scanner install always runs with retries off, whatever this key says. On Univention Corporate Server, **Patch all** runs `univention-upgrade`, which this setting does not cover; patching selected packages is covered.
+
+This block **is server-driven**: the value comes from **Settings → Agent Updates → Disable apt download retries**. The agent saves the server's value when it starts and when the setting changes, so a hand edit is replaced. A server older than 2.1.8 sends no value and leaves the key as it is.
+
 ### How `config.yml` Is Generated
 
 #### Initial Generation (Installation)
@@ -6263,7 +6337,9 @@ The agent updates `config.yml` automatically in several scenarios. These are in-
 |---------|-------------|-----|
 | **Agent startup** | `update_interval`, `report_offset` | Agent fetches the current interval from the server. If it differs from config, the agent updates config.yml. |
 | **Agent startup** | `integrations.docker`, `integrations.compliance` | Agent fetches integration status from the server. If it differs from config, the agent updates config.yml. |
+| **Agent startup** | `apt.disable_retries` | Agent fetches the global apt retries setting from the server. If it differs from config, the agent updates config.yml. |
 | **WebSocket: `settings_update`** | `update_interval`, `report_offset` | Server pushes a new interval. Agent saves it and recalculates the report offset. |
+| **WebSocket: `settings_update`** | `apt.disable_retries` | Server pushes the apt retries setting when it changes. Agent saves it; the next patch run uses it. |
 | **WebSocket: `apply_config`** | `integrations.docker`, `integrations.compliance.enabled`, `integrations.compliance.openscap_enabled`, `integrations.compliance.docker_bench_enabled` | Toggling an integration in the UI is staged, not sent. The server holds it as a pending change until you press **Apply** on the host detail page, then pushes the whole integration block in one message. The agent saves it to config.yml and restarts itself. |
 
 #### Agent-Calculated Updates

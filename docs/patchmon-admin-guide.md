@@ -91,6 +91,7 @@ PatchMon uses a lightweight agent model:
 - [YouTube](https://www.youtube.com/@patchmonTV)
 - [Discord Community](https://patchmon.net/discord)
 - [GitHub Repository](https://github.com/PatchMon/PatchMon)
+- [Trust Centre](https://trust.patchmon.net) (security and compliance documentation)
 
 ---
 
@@ -277,6 +278,7 @@ Controls how and when PatchMon agents talk to the server and update themselves:
 
 - **Update interval**: how often agents perform a check-in (default: 60 minutes); hosts with the WebSocket channel open pick up interval changes live. From v2.0.3 each tick is a hash-gated check-in: the agent ships content hashes per section, and the server only requests full content for sections whose hash has changed. Steady-state cycles are a few KB instead of a few MB.
 - **Auto-update behaviour**: global on/off for automatic agent binary updates. Per-host overrides live on the host detail page.
+- **Disable apt download retries**: on by default. On apt-based hosts (Debian, Ubuntu and derivatives) running agent 2.1.8 or later, PatchMon patch runs call `apt-get upgrade` and `apt-get --only-upgrade install` with `-o Acquire::Retries=0`, so apt does not retry a failed or redirected download. This protects patch runs against CVE-2026-109518; you still need to update `apt` itself. Turn it off only if your mirrors are unreliable: with retries off, a transient download failure fails the patch run instead of being retried. Connected agents receive a change straight away and every agent picks up the current value when it starts, replacing any per-host `apt.disable_retries` in `config.yml`. `apt-get update`, dry runs and manual or unattended-upgrades runs are not affected. The compliance scanner install always runs with retries off, whatever this setting says. On Univention Corporate Server, **Patch all** runs `univention-upgrade`, which this setting does not cover; patching selected packages is covered.
 - **Signup enabled**: whether the first-time setup wizard still serves the initial-admin endpoint.
 
 #### Agent Version
@@ -354,6 +356,8 @@ Logos can be PNG, JPEG or SVG, up to 5 MB. SVG files are cleaned on upload: scri
 **Hidden on:** PatchMon Cloud
 
 Shows the running PatchMon server version, the latest upstream version (checked daily by the `version-update-check` automation job, see Background jobs and automation), and a manual "Check for updates" button. It does not perform the upgrade. To upgrade, PatchMon is a container-image swap (see Installing PatchMon Server on Docker).
+
+The **Show GitHub Version / Release Notes on Login Screen** toggle controls the release panel on the login page. Turning it off also stops the login page from revealing the installed server version to anyone who is not signed in.
 
 #### Metrics
 
@@ -1647,18 +1651,28 @@ Windows hosts are patched from the same places as Linux hosts: Host Detail, the 
 | Windows Updates: cumulative, security, .NET, definition, driver and optional updates, and feature upgrades | The Windows Update Agent on the host, from the host's configured update source (Microsoft Update or WSUS) | Source **Windows Update** |
 | Applications that winget can upgrade | winget, by the app's exact winget Id | Source **winget** |
 | Applications found only in the registry | Nothing | **Not patchable** |
-| Microsoft Store apps | Nothing: they update through the Microsoft Store | The available update, with a **Microsoft Store app** badge; not selectable |
+| Microsoft Store apps, on a host running agent 2.1.9 or later | The Microsoft Store install service on the host, asked by the agent | Source **winget**; selectable with **Patch selected** |
+| Microsoft Store apps, on a host running an older agent | Nothing | The available update, with a **Microsoft Store app** badge; not selectable |
 | Apps pinned with `winget pin` | Nothing until the pin is removed | The available update, with a **Pinned in winget** badge; not selectable |
 
 The agent reads installed applications from the Windows registry and matches them against winget. PatchMon only ever asks winget to upgrade a package by its exact winget Id. An app that winget has no match for has no Id, so there is no safe way to tell winget which package to upgrade. These apps still report their available version, but they cannot be selected; the tooltip reads "Not patchable: this app was not found in winget. Update it with its own updater." Use the vendor's updater or your software deployment tool for them.
 
 Hosts without winget (it ships with the App Installer package, which Windows Server 2019 and 2022, Server Core and LTSC editions often do not have) list every app as Not patchable. Windows Updates still patch. Windows Server 2025 includes winget as standard.
 
-**Microsoft Store apps** (apps installed from the Store or as MSIX packages) keep showing their available update, but cannot be patched: "Microsoft Store app: updates through the Microsoft Store". The agent runs as the Local System account, and winget run as Local System only updates the machine's staged copy of a Store app, never the copy each user runs, so an upgrade would report success and change nothing. Let the Microsoft Store update them, or manage them with your Store or Intune policy.
+**Microsoft Store apps** (apps installed from the Store or as MSIX packages) are not upgraded with winget, because winget run as the Local System account only updates the machine's staged copy, never the copy each user runs. On a host running agent 2.1.9 or later the agent asks the Microsoft Store install service to update the app instead, waits for it to finish and checks the installed version. This works when automatic Store updates are turned off by policy. Select Store apps individually with **Patch selected**; **Patch all** leaves them out. In a run, Store apps are updated after the apps winget upgrades, and App Installer (the package that contains winget) goes last.
+
+Agent 2.1.9 and later also read the host's Microsoft Store update queue, so a Store app with an update waiting there is listed with an update available even when winget does not know about it, including apps installed for a single user. Windows' own scheduled Store scan fills the queue; the agent only reads it and never starts a scan or a download. Apps listed only from the queue show no available version, because the Store does not say which version it will install.
+
+- If a user is signed in, the update is installed for them and the item ends **Installed** with "Updated through the Microsoft Store".
+- If nobody who has the app is signed in, the Store stages the new version for the whole machine and each user gets it the next time they sign in. The item ends **Installed** with "Updated through the Microsoft Store; each user gets the new version at their next sign-in".
+- If the Store has no update for the app, the item ends **Not applicable** with "No Microsoft Store update available".
+- If the Store reports an error, pauses the update (for example on a metered connection) or does not finish within 30 minutes, the item ends **Failed** with the Store's error code where there is one. A timed-out update may still finish later.
+
+On a host running an older agent, Store apps keep showing their available update with a **Microsoft Store app** badge and cannot be selected: "Microsoft Store app: update the PatchMon agent on this host to v2.1.9 or later to patch it".
 
 **Pinned apps.** An app you have pinned on the host with `winget pin add` also keeps showing its update, with a **Pinned in winget** badge, and cannot be selected: "Pinned with winget pin; remove the pin on the host to update it". Pinned apps are left out of Patch all. Remove the pin (`winget pin remove`) and wait for the next report to patch it.
 
-If you select a Store app or a pinned app anyway, for example from an out-of-date page, the wizard refuses the run and lists the app with the same reason.
+If you select a pinned app, or a Store app on a host with an older agent, anyway, for example from an out-of-date page, the wizard refuses the run and lists the app with the same reason.
 
 Windows Update rows also carry badges: **Security**, **Optional**, **Driver** and **Feature upgrade**.
 
@@ -1667,7 +1681,7 @@ Windows Update rows also carry badges: **Security**, **Optional**, **Driver** an
 On a Windows host the wizard shows two scope boxes, both ticked by default. At least one must stay ticked:
 
 - **Windows Updates**: installs every pending Windows update except drivers, optional updates and feature upgrades.
-- **Applications (winget)**: upgrades each app that winget reports an upgrade for, one at a time.
+- **Applications (winget)**: upgrades each app that winget reports an upgrade for, one at a time. Microsoft Store apps are not included; select them with **Patch selected**.
 
 Patch all checks the host again when the run starts, so it installs whatever is pending at that moment, not what was pending when the run was queued or validated. Approving a validated Patch all works the same way.
 
@@ -1677,7 +1691,7 @@ To keep something out of Patch all on one host, hide the update in Windows (hidd
 
 ##### Validate first
 
-Windows supports a dry run for both **Patch selected** and **Patch all**, so the wizard offers the **Validate** step for both. A dry run searches Windows Update and asks winget whether an upgrade is available. Nothing is downloaded or installed. Each item ends **Would install**, with its expected restart behaviour, **Not applicable**, or **Skipped** when it could not be installed as things stand: a Microsoft Store app, an app pinned in winget, an update that needs user input, or an update that cannot install until the host has restarted. You can validate up to 100 packages per Windows host in one run.
+Windows supports a dry run for both **Patch selected** and **Patch all**, so the wizard offers the **Validate** step for both. A dry run searches Windows Update and asks winget whether an upgrade is available. Nothing is downloaded or installed. A dry run does not contact the Microsoft Store, so a selected Store app ends **Would install** with "Microsoft Store update would be requested" (or **Skipped** if no Store package on the host matches it); the real run reports **Not applicable** if the Store turns out to have no update. Each item ends **Would install**, with its expected restart behaviour, **Not applicable**, or **Skipped** when it could not be installed as things stand: an app pinned in winget, an update that needs user input, or an update that cannot install until the host has restarted. You can validate up to 100 packages per Windows host in one run.
 
 Approve the result as you would on Linux. When you approve a validated **Patch selected** run, only the items that would install are carried into the real run.
 
@@ -1693,7 +1707,7 @@ Run Detail shows an **Updates** card above the terminal, with one row per update
 | **Already installed** | Installed before the run reached it, for example by Windows' own automatic updates. |
 | **Would install** | Dry run only: this would be installed. |
 | **Not applicable** | No longer offered by Windows Update (installed, superseded or withdrawn), no upgrade available, or an app installed for a single user (see below). |
-| **Skipped** | The run was stopped, the run time limit was reached, a restart is needed before more updates can install, the update needs interactive input, an earlier update in the run timed out while installing, the app was pinned with `winget pin` since the last report, or the app is a Microsoft Store app ("Microsoft Store app: it updates through the Store for each user, not as SYSTEM"). |
+| **Skipped** | The run was stopped, the run time limit was reached, a restart is needed before more updates can install, the update needs interactive input, an earlier update in the run timed out while installing, the app was pinned with `winget pin` since the last report, the app is a Microsoft Store app that matches no Store package ("Microsoft Store app: no Store package matches this winget Id"), or the host has no Microsoft Store ("Microsoft Store is not available on this host"). |
 | **Failed** / **Aborted** | The install did not succeed. The Result column has the code and a hint, for example "Application is in use: close the app and retry". |
 
 One failed item does not stop the others. The run ends **Failed** if any item failed or was aborted, and its summary lists the first few ("2 of 7 failed: ..."). Skipped items never fail a run. They are listed in the run's summary instead, for example "1 skipped: 7zip.7zip (pinned in winget)", and a run whose only non-successful items were skipped ends **Completed** with that summary shown as a note.
@@ -1722,6 +1736,7 @@ Restart the host when it suits you. If a restart is still pending from an earlie
 | Downloading the run's Windows Updates | 60 minutes, or 180 minutes when a feature upgrade is included |
 | Installing one Windows Update | 180 minutes, or 240 minutes for a feature upgrade |
 | Upgrading one app with winget | 30 minutes |
+| Updating one Microsoft Store app | 30 minutes |
 
 A step that runs out of time says so. Windows usually carries on installing an update in the background after its install step times out, so the agent then asks Windows about that update once a minute for up to 10 minutes:
 
@@ -1733,6 +1748,8 @@ Stopping the run during those 10 minutes ends the check straight away. The limit
 ##### Apps installed for a single user
 
 The agent runs as the Local System account, so winget acts on apps installed for all users. An app installed for one user only cannot be upgraded by the agent: it ends **Not applicable** with "Not found for the system account: the app is probably installed for a single user, which the agent cannot upgrade". Upgrade it from that user's session, or reinstall it for all users.
+
+An app installed as 32-bit on 64-bit Windows stays 32-bit: when its programs are 32-bit and it is installed under `Program Files (x86)`, the agent asks winget for the 32-bit installer. If the new version has no 32-bit installer, the app is left as it is and ends **Not applicable** with "Installed as 32-bit, but the new version has no 32-bit installer: not upgraded, so a 64-bit copy is not installed alongside it". To move such an app to 64-bit, uninstall it and install the 64-bit build.
 
 ##### WSUS-managed hosts
 
@@ -2351,6 +2368,8 @@ The table has eight columns on desktop:
 | Actions | Inline action buttons: **Retry**, **Skip & Patch**, **Approve**, **View**. See [Inline row actions](#inline-row-actions) below. |
 
 On mobile (<768px) the table collapses into per-run cards with the same information stacked vertically. Actions sit at the bottom of each card as full-width buttons.
+
+Long package names in the desktop **Type** column are shortened with an ellipsis to keep the other columns readable. Hover over the name to see the full package name.
 
 #### Pagination and page size
 
@@ -3113,6 +3132,8 @@ The per-host **default profile** setting (Host Detail → Integrations → Compl
 | SLES | CIS Level 1 Server, CIS Level 2 Server |
 | OpenSUSE | CIS Level 1 Server, CIS Level 2 Server |
 
+**Ubuntu 26.04 is not supported for compliance scanning yet.** The scanner installs, but the upstream ComplianceAsCode content for Ubuntu 26.04 (SSG 0.1.82) publishes no CIS or STIG profile, so a scan has no rules to run. PatchMon records that scan as failed with the message "No rules available for this OS", and the host's Compliance tab shows it as **Last scan did not complete**. Support follows once upstream publishes the profiles.
+
 Any host OS not listed has no SSG datastream available and OpenSCAP scans will be skipped on it. The scanner is still "available" in the integrations metadata if `oscap` is installed; it just has nothing to evaluate.
 
 > **SLES and OpenSUSE:** SUSE hosts need agent 2.1.4 or later to complete enrolment and run scans. Older agents fail every report with `unsupported package manager: unknown`.
@@ -3220,7 +3241,7 @@ A typical ad-hoc scan flows like this:
 4. The agent runs one or both scanners in sequence. OpenSCAP calls `oscap xccdf eval` against the SSG datastream; Docker Bench calls `docker-bench-security` (bundled with the agent).
 5. Each sub-scan produces structured rule results. The agent batches them into a `CompliancePayload` and submits via `POST /api/v1/compliance/scans`.
 6. The server's `ReceiveScans` handler validates API credentials, applies a 10-requests-per-minute rate limit, and writes the scan + results into the database in a single transaction. It honours the per-host `openscap_enabled` and `docker_bench_enabled` flags on the server side too, so accidental submissions from a scanner the host has disabled are rejected.
-7. On success, the server emits a `compliance_scan_completed` notification event (with per-profile summaries) and, if any scan errored, a separate `compliance_scan_failed` event.
+7. On success, the server emits a `compliance_scan_completed` notification event (with per-profile summaries) and, if any scan errored, a separate `compliance_scan_failed` event. When every scan in the submission errored, only `compliance_scan_failed` is emitted. A scan that evaluated no rules at all is stored as failed with the message "No rules available for this OS", and each new submission replaces the host's previous completed or failed scan for that profile.
 8. The UI's active-scan poll sees the row disappear from the `active_scans` endpoint, shows a toast "Compliance scan completed", and the dashboard refetches.
 
 Scheduled scans go through the same `run_scan` → agent → `ReceiveScans` pipeline; only the initiator differs.
@@ -3426,11 +3447,13 @@ After a successful bulk scan, the modal auto-closes after three seconds and each
 
 Compliance scanning on a host needs OpenSCAP (`oscap` binary) installed and the SSG content available locally. The first time you enable compliance on a host, the scanner usually isn't there yet. PatchMon handles this with an install job.
 
+Hosts in `Enabled` mode with OpenSCAP ticked, on Debian, Ubuntu, RHEL-family or SUSE, also get one automatic install attempt when the agent starts and reports that OpenSCAP is missing, provided no install has ever been run or cancelled for that host. This covers hosts added with compliance already enabled. `On-Demand` hosts, which includes auto-enrolled hosts by default, are never installed automatically; use the steps below.
+
 1. Enable **compliance mode** on the host (set to `On-Demand` or `Enabled`) with OpenSCAP ticked, and click **Apply**.
-2. The agent saves the new settings and restarts. Because compliance with OpenSCAP has just been switched on, the server also queues an install job that starts as soon as the agent has restarted and reconnected (or after 30 seconds at the latest). The Compliance tab shows it as waiting until then. Hosts whose package manager can't install OpenSCAP (Windows, FreeBSD, Alpine and Arch) are skipped.
-3. If the agent is not connected yet, the install job waits and retries every 30 seconds, up to twice, and runs straight away when the agent reconnects. While it waits, the host's queue shows it as delayed. If the agent still hasn't connected, it reports a failure. If it fails, click **Install Scanner** (or **Retry install**) on the Host Detail Compliance tab. The UI calls `POST /api/v1/compliance/install-scanner/{hostId}`, which returns `409` while an install is already running on the host; cancel that install first to start another. Hosts that already had compliance enabled before an upgrade also need this button once.
+2. The agent saves the new settings and restarts. The server also queues an install job whenever the applied settings leave compliance on with OpenSCAP ticked and the host has not reported a working OpenSCAP scanner: compliance or OpenSCAP has just been switched on, the host was switched from `On-Demand` to `Enabled` without a scanner, or an earlier install failed. No job is queued if an install is already running or the host last reported OpenSCAP as working. Ticking only Docker Bench does not queue an install; use **Install Scanner** for that. The job starts as soon as the agent has restarted and reconnected (or after 30 seconds at the latest), and the Compliance tab shows it as waiting until then. Hosts whose package manager can't install OpenSCAP (Windows, FreeBSD, Alpine and Arch) are skipped.
+3. If the agent is not connected yet, the install job waits and retries every 30 seconds, up to twice, and runs straight away when the agent reconnects. While it waits, the host's queue shows it as delayed. If the agent still hasn't connected, it reports a failure. If it fails, click **Install Scanner** (or **Retry install**) on the Host Detail Compliance tab. The UI calls `POST /api/v1/compliance/install-scanner/{hostId}`, which returns `409` while an install is already running on the host; cancel that install first to start another. Clicking **Apply** on the host's integration settings also queues the install again while the scanner is not ready.
 4. Either way the server enqueues an install task, and the worker sends an install message to the agent.
-5. The agent installs the OpenSCAP scanner with the host's own package manager, then downloads SSG content from the server via `GET /api/v1/compliance/ssg-content/{filename}`. Progress events are reported back to Redis and surfaced in the UI via `GET /compliance/install-job/{hostId}`, which returns the current state plus a per-step message and progress percent. The states are `none` (no install has been requested), `waiting`, `active`, `completed`, `failed`, and `unknown` when the job can no longer be found. The state stays `active` until the agent reports its final step; if it hasn't reported within 20 minutes, the state becomes `failed`. The job history entry is updated from the same final step, including when it arrives after the install worker has stopped waiting. A `failed` state also carries an `error` field with the reason.
+5. The agent installs the OpenSCAP scanner with the host's own package manager, then downloads SSG content from the server via `GET /api/v1/compliance/ssg-content/{filename}`. Progress events are reported back to Redis and surfaced in the UI via `GET /compliance/install-job/{hostId}`, which returns the current state plus a per-step message and progress percent. The states are `none` (no install has been requested), `waiting`, `active`, `completed`, `failed`, and `unknown` when the job can no longer be found. The state stays `active` until the agent reports its final step; if it hasn't reported within 20 minutes, the state becomes `failed`. The job history entry is updated from the same final step, including when it arrives after the install worker has stopped waiting. A `failed` state also carries an `error` field with the reason. While the install job is waiting or running, the host's compliance status reads **Installing**, even if the restarted agent briefly reports the scanner as missing; the agent's own report is returned in `reported_status`.
 6. When the install completes, the Run Scan button becomes active.
 
 The scanner package name is not the same on every release, so the agent asks the archive which one it has rather than assuming. Debian 12 and newer, and Ubuntu 24.04 and newer, provide `openscap-scanner` plus `openscap-common`; Debian 10 and Ubuntu 22.04 provide `libopenscap8` instead. RHEL-family hosts use `openscap-scanner` and SUSE hosts use `openscap-utils`.
@@ -3453,6 +3476,8 @@ Some supported PatchMon hosts cannot run compliance scanning at all, because the
 | Windows | The agent has no compliance integration on Windows |
 
 Everything else in the supported matrix can install the scanner: Debian 10, 12, 13 and 14, Ubuntu 22.04 and 24.04, the RHEL family (Rocky, AlmaLinux, CentOS Stream, Oracle Linux, Fedora, Amazon Linux 2023), and openSUSE.
+
+Ubuntu 26.04 also installs, but has no scannable profile until upstream publishes one (see the supported operating systems table above).
 
 On Debian 10 the install succeeds but the results are not useful. PatchMon ships no Debian 10 datastream, so the host falls back to the very old content in buster's own `ssg-debian` package, and every rule comes back as "not applicable" because the content targets an earlier Debian release. Treat compliance scanning on Debian 10 as unavailable in practice.
 
@@ -3736,7 +3761,7 @@ Every completed scan emits a `compliance_scan_completed` notification event. The
 
 Default severity is `informational`, escalated to `warning` when there's at least one failed rule. The per-event alert settings let you override severity or suppress these if you already have a dashboard.
 
-A separate `compliance_scan_failed` event is emitted for each sub-scan that errored during a multi-scanner run (e.g. OpenSCAP succeeded but Docker Bench failed). Default severity is `error`. Metadata includes the profile name, profile type, and the captured error.
+A separate `compliance_scan_failed` event is emitted for each sub-scan that errored during a multi-scanner run (e.g. OpenSCAP succeeded but Docker Bench failed). If every sub-scan errored, `compliance_scan_completed` is not emitted. Default severity is `error`. Metadata includes the profile name, profile type, and the captured error.
 
 ---
 
@@ -5201,6 +5226,12 @@ Effects:
 - The user's row is shown with a red **Inactive** badge in the users table.
 - A sign-in attempt with a wrong password gets the usual `Invalid credentials` message. Only someone who enters the account's correct password is told `Account is disabled`, so the message cannot be used to find out which accounts exist.
 
+Restrictions:
+
+- You cannot deactivate your own account.
+- You cannot deactivate or demote the last active `superadmin`, and if there are no active superadmins you cannot deactivate or demote the last active `admin` (`Cannot deactivate or demote the last active superadmin` / `... admin`).
+- These checks cover changes made here and through the user-management API. When SSO role sync is on, a user's role follows their identity provider groups at each SSO sign-in instead; see the operator guide's *Group-to-Role Mapping* section.
+
 To re-enable: edit and tick **Active** again.
 
 #### Deleting a User
@@ -5258,7 +5289,7 @@ Before a role can be deleted, reassign every user who holds it. Use **Settings �
 
 #### "Cannot delete the last superadmin user" / "Cannot delete the last admin user"
 
-At least one `superadmin` must always exist. If there are no superadmins at all, at least one `admin` must exist. Create a replacement first (and sign in as them to confirm the login works) before deleting the final one.
+At least one `superadmin` must always exist. If there are no superadmins at all, at least one `admin` must exist. Create a replacement first (and sign in as them to confirm the login works) before deleting the final one. The same rule applies to deactivating or demoting the last one. If administrator access has been lost entirely, see the operator guide's *Recovering administrator access* section.
 
 #### User's old role is still in effect after I changed it
 

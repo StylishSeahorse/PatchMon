@@ -98,25 +98,31 @@ verify_datetime() {
 # Run datetime verification
 verify_datetime
 
+prune_backups() {
+    ls -t "$@" 2>/dev/null | tail -n +4 | while IFS= read -r old; do
+        rm -f "$old"
+    done
+}
+
 # Clean up old files (keep only last 3 of each type)
 cleanup_old_files() {
     # Clean up old credential backups
-    ls -t /etc/patchmon/credentials.yml.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /etc/patchmon/credentials.yml.backup.*
     
     # Clean up old config backups
-    ls -t /etc/patchmon/config.yml.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /etc/patchmon/config.yml.backup.*
     
     # Clean up old agent backups
-    ls -t /usr/local/bin/patchmon-agent.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /usr/local/bin/patchmon-agent.backup.*
     
     # Clean up old log files
-    ls -t /etc/patchmon/logs/patchmon-agent.log.old.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /etc/patchmon/logs/patchmon-agent.log.old.*
     
     # Clean up old shell script backups (if any exist)
-    ls -t /usr/local/bin/patchmon-agent.sh.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /usr/local/bin/patchmon-agent.sh.backup.*
     
     # Clean up old credentials backups (if any exist)
-    ls -t /etc/patchmon/credentials.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /etc/patchmon/credentials.backup.*
 }
 
 # Run cleanup at start
@@ -124,7 +130,6 @@ cleanup_old_files
 
 # Generate or retrieve machine ID
 get_machine_id() {
-    # FreeBSD: use hostid or kern.hostuuid
     if [ "$(uname -s 2>/dev/null)" = "FreeBSD" ]; then
         if [ -f /etc/hostid ]; then
             cat /etc/hostid
@@ -135,18 +140,32 @@ get_machine_id() {
             echo "$_uuid"
             return
         fi
-        echo "patchmon-freebsd-$(hostname 2>/dev/null)-$(date +%s 2>/dev/null)"
-        return
-    fi
-    # Linux: try multiple sources
-    if [ -f /etc/machine-id ]; then
-        cat /etc/machine-id
-    elif [ -f /var/lib/dbus/machine-id ]; then
-        cat /var/lib/dbus/machine-id
     else
-        # Fallback: generate from hardware info (less ideal but works)
-        echo "patchmon-$(cat /sys/class/dmi/id/product_uuid 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null)"
+        for _mid_file in /etc/machine-id /var/lib/dbus/machine-id; do
+            _mid=$(head -n 1 "$_mid_file" 2>/dev/null | tr -d '[:space:]')
+            case "$_mid" in
+                ""|uninitialized) ;;
+                *) echo "$_mid"; return ;;
+            esac
+        done
     fi
+    # Reruns must send the same ID, or the server cannot match this machine to its host
+    _mid_store=/var/lib/patchmon/machine-id
+    _mid=$(head -n 1 "$_mid_store" 2>/dev/null | tr -d '[:space:]')
+    if [ -z "$_mid" ]; then
+        if [ "$(uname -s 2>/dev/null)" = "FreeBSD" ]; then
+            _mid="patchmon-freebsd-$(hostname 2>/dev/null)-$(date +%s 2>/dev/null)"
+        else
+            _mid=$( (cat /sys/class/dmi/id/product_uuid || cat /proc/sys/kernel/random/uuid) 2>/dev/null | tr -d '[:space:]')
+            [ -n "$_mid" ] && _mid="patchmon-$_mid"
+        fi
+        if [ -n "$_mid" ] && mkdir -p "${_mid_store%/*}" 2>/dev/null; then
+            (umask 077; set -C; printf '%s\n' "$_mid" > "$_mid_store") 2>/dev/null || true
+            _mid_saved=$(head -n 1 "$_mid_store" 2>/dev/null | tr -d '[:space:]')
+            if [ -n "$_mid_saved" ]; then _mid=$_mid_saved; fi
+        fi
+    fi
+    echo "$_mid"
 }
 
 # Parse arguments from environment (passed via HTTP headers)
@@ -573,7 +592,7 @@ if [ -f "/etc/patchmon/config.yml" ]; then
     warning "Moving existing file out of the way for fresh installation"
     
     # Clean up old config backups (keep only last 3)
-    ls -t /etc/patchmon/config.yml.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /etc/patchmon/config.yml.backup.*
     
     # Move existing file out of the way
     mv /etc/patchmon/config.yml /etc/patchmon/config.yml.backup.$(date +%Y%m%d_%H%M%S)
@@ -586,7 +605,7 @@ if [ -f "/etc/patchmon/credentials.yml" ]; then
     warning "Moving existing file out of the way for fresh installation"
     
     # Clean up old credential backups (keep only last 3)
-    ls -t /etc/patchmon/credentials.yml.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /etc/patchmon/credentials.yml.backup.*
     
     # Move existing file out of the way
     mv /etc/patchmon/credentials.yml /etc/patchmon/credentials.yml.backup.$(date +%Y%m%d_%H%M%S)
@@ -655,7 +674,7 @@ if [ -f "/usr/local/bin/patchmon-agent" ]; then
     warning "Moving existing file out of the way for fresh installation"
     
     # Clean up old agent backups (keep only last 3)
-    ls -t /usr/local/bin/patchmon-agent.backup.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+    prune_backups /usr/local/bin/patchmon-agent.backup.*
     
     # Move existing file out of the way
     AGENT_BACKUP="/usr/local/bin/patchmon-agent.backup.$(date +%Y%m%d_%H%M%S)"
