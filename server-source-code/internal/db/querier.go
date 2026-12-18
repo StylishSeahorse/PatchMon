@@ -170,6 +170,7 @@ type Querier interface {
 	CreateComplianceRule(ctx context.Context, arg CreateComplianceRuleParams) (ComplianceRule, error)
 	CreateComplianceScan(ctx context.Context, arg CreateComplianceScanParams) (ComplianceScan, error)
 	CreateDiscordUser(ctx context.Context, arg CreateDiscordUserParams) error
+	CreateDockerAction(ctx context.Context, arg CreateDockerActionParams) error
 	CreateHost(ctx context.Context, arg CreateHostParams) error
 	CreateHostGroup(ctx context.Context, arg CreateHostGroupParams) error
 	CreateNotificationDestination(ctx context.Context, arg CreateNotificationDestinationParams) (NotificationDestination, error)
@@ -241,10 +242,13 @@ type Querier interface {
 	DismissHostIdentityConflict(ctx context.Context, id string) (int64, error)
 	ExistsByUsernameOrEmail(ctx context.Context, arg ExistsByUsernameOrEmailParams) (bool, error)
 	ExistsPatchPolicyExclusion(ctx context.Context, arg ExistsPatchPolicyExclusionParams) (bool, error)
+	// An agent that is offline, or older than Docker actions, never picks a request up.
+	FailStaleDockerActions(ctx context.Context, arg FailStaleDockerActionsParams) error
 	FindSessionByUserAndDevice(ctx context.Context, arg FindSessionByUserAndDeviceParams) (UserSession, error)
 	FindSessionByUserAndDeviceID(ctx context.Context, arg FindSessionByUserAndDeviceIDParams) (UserSession, error)
 	FindSessionWithTfaBypass(ctx context.Context, arg FindSessionWithTfaBypassParams) (FindSessionWithTfaBypassRow, error)
 	FindValidTrustedDevice(ctx context.Context, arg FindValidTrustedDeviceParams) (UserTrustedDevice, error)
+	FinishDockerAction(ctx context.Context, arg FinishDockerActionParams) (int64, error)
 	GetAcceptedVersionsByUserID(ctx context.Context, userID string) ([]string, error)
 	GetAlertActionByName(ctx context.Context, name string) (AlertAction, error)
 	GetAlertByID(ctx context.Context, id string) (GetAlertByIDRow, error)
@@ -279,6 +283,7 @@ type Querier interface {
 	GetDirectPatchPolicyAssignment(ctx context.Context, targetID string) (PatchPolicy, error)
 	// Hosts (include hosts with containers, volumes, or networks)
 	GetDistinctDockerHostIDs(ctx context.Context) ([]string, error)
+	GetDockerActionByID(ctx context.Context, id string) (DockerAction, error)
 	GetDockerDashboardStats(ctx context.Context) (GetDockerDashboardStatsRow, error)
 	GetDockerHostsByIDs(ctx context.Context, dollar_1 []string) ([]GetDockerHostsByIDsRow, error)
 	GetDockerHostsMinimalByIDs(ctx context.Context, dollar_1 []string) ([]GetDockerHostsMinimalByIDsRow, error)
@@ -503,6 +508,7 @@ type Querier interface {
 	ListComplianceScansHistory(ctx context.Context, arg ListComplianceScansHistoryParams) ([]ListComplianceScansHistoryRow, error)
 	ListContainers(ctx context.Context, arg ListContainersParams) ([]DockerContainer, error)
 	ListDashboardPreferencesByUserID(ctx context.Context, userID string) ([]DashboardPreference, error)
+	ListDockerActions(ctx context.Context, arg ListDockerActionsParams) ([]ListDockerActionsRow, error)
 	ListDockerHostAPIIDs(ctx context.Context) ([]ListDockerHostAPIIDsRow, error)
 	ListDockerHostsPaginated(ctx context.Context, arg ListDockerHostsPaginatedParams) ([]ListDockerHostsPaginatedRow, error)
 	ListDockerImageChecksByHost(ctx context.Context, hostID string) ([]ListDockerImageChecksByHostRow, error)
@@ -567,6 +573,7 @@ type Querier interface {
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
 	ListVolumes(ctx context.Context, arg ListVolumesParams) ([]DockerVolume, error)
 	LockPatchRunStatus(ctx context.Context, arg LockPatchRunStatusParams) (LockPatchRunStatusRow, error)
+	MarkDockerActionRunning(ctx context.Context, arg MarkDockerActionRunningParams) (int64, error)
 	// User-initiated cancel from StopRun. Deliberately does NOT touch shell_output
 	// so progress chunks the agent appended between our read and write are preserved.
 	// Same status guard as UpdatePatchRunCancelled.

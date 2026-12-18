@@ -245,6 +245,38 @@ func (c *Client) SendDockerImageChecks(ctx context.Context, payload *models.Dock
 	return result, nil
 }
 
+// SendDockerActionStatus reports the progress of a Docker action the server
+// asked for: status is "running", "completed" or "failed". It returns false
+// when the server no longer tracks the action as open, for example because it
+// timed out waiting, so the agent should not carry it out.
+func (c *Client) SendDockerActionStatus(ctx context.Context, actionID, status, message, output string) (bool, error) {
+	url := fmt.Sprintf("%s/api/%s/docker/actions/%s/status", c.config.PatchmonServer, c.config.APIVersion, actionID)
+
+	resp, err := c.client.R().
+		SetContext(ctx).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("X-API-ID", c.credentials.APIID).
+		SetHeader("X-API-KEY", c.credentials.APIKey).
+		SetBody(map[string]string{"status": status, "message": message, "output": output}).
+		SetResult(&struct {
+			Updated bool `json:"updated"`
+		}{}).
+		Post(url)
+
+	if err != nil {
+		return false, fmt.Errorf("docker action status request failed: %w", err)
+	}
+
+	if resp.StatusCode() != 200 {
+		return false, fmt.Errorf("docker action status request failed with status %d: %s", resp.StatusCode(), truncateResponse(resp.String(), 200))
+	}
+
+	result, ok := resp.Result().(*struct {
+		Updated bool `json:"updated"`
+	})
+	return ok && result.Updated, nil
+}
+
 // GetIntegrationStatus gets the current integration status from server
 func (c *Client) GetIntegrationStatus(ctx context.Context) (*models.IntegrationStatusResponse, error) {
 	url := fmt.Sprintf("%s/api/%s/hosts/integrations", c.config.PatchmonServer, c.config.APIVersion)

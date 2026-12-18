@@ -2716,7 +2716,7 @@ Each Docker report from a host replaces that host's containers, volumes and netw
 
 **Module required:** `docker`. Plans without the module show a tier-badge prompt on the Docker tab and the `/docker` routes. Contact your PatchMon administrator to enable it.
 
-**Permission required:** `can_view_hosts` to view the inventory; `can_manage_docker` to delete Docker resources and to run **Check for updates** across the fleet; `can_manage_hosts` to run **Check for updates** on a single host.
+**Permission required:** `can_view_hosts` to view the inventory and the update history; `can_manage_docker` to update containers, pull images, delete Docker resources and run **Check for updates** across the fleet; `can_manage_hosts` to run **Check for updates** on a single host.
 
 ### Getting to the Docker Page
 
@@ -2894,8 +2894,8 @@ Hosts whose agent is offline are skipped, so check them again once they reconnec
 
 | Status | Meaning |
 |--------|---------|
-| **Update available** | The registry has a different image for this tag than the one on the host. Pull the image and recreate the container to pick it up. |
-| **Recreate needed** | A newer image for the container's tag is already pulled on this host, but the container still runs the old one. Recreate the container (for example `docker compose up -d`). Shown for containers, and as a count on images. |
+| **Update available** | The registry has a different image for this tag than the one on the host. Use **Update** on the container to pull the image and recreate the container on it (see [Updating Containers and Images](#updating-containers-and-images)). |
+| **Recreate needed** | A newer image for the container's tag is already pulled on this host, but the container still runs the old one. Use **Update** on the container to recreate it on the newer image. Shown for containers, and as a count on images. |
 | **Up to date** | The registry's image for this tag matches the one on the host. Hover to see when it was checked. |
 | **Unknown** | The check ran but could not reach a conclusion. Hover to see the reason (below). PatchMon never shows an inconclusive check as up to date. |
 | **Local build** | The image was built on the host rather than pulled, so there is no registry image to compare with. |
@@ -2918,6 +2918,47 @@ Reasons for an **Unknown** result:
 | The registry did not return a digest | The registry answered without identifying the image, or the local image has no digest for this repository. |
 
 When an image moves to **Update available** on a host, PatchMon raises a `container_image_update_available` event once for that host and image. It does not repeat on later checks while the update is still outstanding.
+
+### Updating Containers and Images {#updating-containers-and-images}
+
+Users with `can_manage_docker` can update containers and pull images from the web UI. The host's agent does the work over its own Docker connection, so the agent must be connected.
+
+#### Update a container
+
+**Update** pulls the newest image for the tag the container was started from (for example `nginx:1.27`) and, if the container is not already running that image, recreates the container on it. It appears:
+
+- as an icon on each row of the **Containers** tab and on the per-host Docker view;
+- as **Update container** at the top of the container detail page;
+- as **Update all (N)** on the per-host Docker view, for every container whose status is **Update available** or **Recreate needed**.
+
+The agent:
+
+1. Pulls the image, keeping the platform (for example `linux/arm64`) of the copy already on the host, and using the host's own `docker login` credentials for private registries.
+2. Stops the old container and renames it out of the way (`<name>-patchmon-old-<time>`).
+3. Creates a new container with the same name and settings: environment variables, command, ports, volumes and mounts, restart policy, labels (Compose labels included), networks with their aliases and static IPs, and resource limits. Settings that only came from the old image (its default environment, command, labels and exposed ports) are not copied, so the new image's defaults apply.
+4. Starts the new container if the old one was running, then removes the old container.
+
+If creating or starting the new container fails, the agent removes it, renames the old container back and starts it again, so the service keeps running on the previous image. The action is reported as **Failed** with Docker's error.
+
+A container that was already running the newest image is left alone, and the action reports that nothing needed to change. A container started from an image ID or a pinned digest (`image@sha256:...`) cannot be updated this way.
+
+Things to know:
+
+- **Compose stacks.** A Compose-managed container keeps its Compose labels and stays part of its project. If you later change the stack's `compose.yaml`, run `docker compose up -d` as usual; Compose may recreate the container once more.
+- **Containers sharing a network namespace.** Containers started with `--network container:<name>` pointing at the updated container lose their network until they are restarted.
+- **One at a time.** Each host's agent runs one update or pull at a time, in the order they arrive. A second request for the same container or image is refused while the first is queued or running.
+
+#### Pull an image
+
+On the image detail page, **Pull** next to a host pulls the newest image for that tag on that host. Containers keep running their old image until they are updated, so the container then shows **Recreate needed**.
+
+#### Following an update
+
+The button spins while the agent works, then a message reports the result. **Recent updates** (below the containers on the **Containers** tab, and on the per-host Docker view) lists each update and pull with its status (**Queued**, **Running**, **Completed** or **Failed**), who started it, and the agent's message. Click a row to see the agent's step-by-step log.
+
+After an update the agent sends a fresh inventory and runs an image update check, so the container's status is current within a few seconds.
+
+An action the agent has not started within 60 minutes is marked **Failed**: the agent was offline, is older than the release that added updates, or was busy with a long queue. The agent checks with PatchMon before it starts each action and skips any that were already marked **Failed**, so a container is never changed after the UI has reported a failure. An action that stops reporting for 45 minutes is also marked **Failed**.
 
 ### How the Data Stays Current
 

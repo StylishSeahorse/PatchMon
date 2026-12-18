@@ -149,13 +149,19 @@ func isValidPackageName(s string) bool {
 
 // authenticateAgent resolves the host behind X-API-ID / X-API-KEY, writing a 401 when it cannot.
 func (h *PatchingHandler) authenticateAgent(w http.ResponseWriter, r *http.Request) (*models.Host, bool) {
+	return authenticateAgentRequest(w, r, h.hosts)
+}
+
+// authenticateAgentRequest checks an agent's X-API-ID and X-API-KEY headers and
+// returns its host, writing a 401 when they do not match one.
+func authenticateAgentRequest(w http.ResponseWriter, r *http.Request, hosts *store.HostsStore) (*models.Host, bool) {
 	apiID := r.Header.Get("X-API-ID")
 	apiKey := r.Header.Get("X-API-KEY")
 	if apiID == "" || apiKey == "" {
 		JSON(w, http.StatusUnauthorized, map[string]string{"error": "API ID and Key required"})
 		return nil, false
 	}
-	host, err := h.hosts.GetByApiID(r.Context(), apiID)
+	host, err := hosts.GetByApiID(r.Context(), apiID)
 	if err != nil || host == nil {
 		JSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid API credentials"})
 		return nil, false

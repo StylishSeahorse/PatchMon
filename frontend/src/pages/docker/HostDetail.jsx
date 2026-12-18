@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	AlertTriangle,
 	ArrowLeft,
@@ -10,11 +10,17 @@ import {
 	Server,
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+import DockerActionButton from "../../components/docker/DockerActionButton";
+import DockerActionsList from "../../components/docker/DockerActionsList";
 import UpdateStatusBadge from "../../components/docker/UpdateStatusBadge";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
-import api, { adminHostsAPI, formatError } from "../../utils/api";
+import api, { adminHostsAPI, dockerAPI, formatError } from "../../utils/api";
 import { getSourceDisplayName, shortImageId } from "../../utils/docker";
+import {
+	containersWithUpdates,
+	dockerActionRequestError,
+} from "../../utils/dockerActions";
 
 const thClass =
 	"px-3 sm:px-4 py-2 text-left text-xs font-medium text-secondary-500 dark:text-white uppercase tracking-wider whitespace-nowrap";
@@ -24,8 +30,9 @@ const linkClass =
 
 const HostDetail = () => {
 	const { id } = useParams();
-	const { canManageHosts } = useAuth();
+	const { canManageHosts, canManageDocker } = useAuth();
 	const toast = useToast();
+	const queryClient = useQueryClient();
 
 	const { data, isLoading, error } = useQuery({
 		queryKey: ["docker", "host", id],
@@ -52,6 +59,31 @@ const HostDetail = () => {
 	const containers = data?.containers || [];
 	const images = data?.images || [];
 	const stats = data?.stats;
+	const outdated = containersWithUpdates(containers);
+
+	// Each update is its own action; the agent runs them one at a time and
+	// their progress shows in Recent updates.
+	const updateAllMutation = useMutation({
+		mutationFn: (list) =>
+			Promise.allSettled(list.map((c) => dockerAPI.updateContainer(c.id))),
+		onSuccess: (results) => {
+			const failed = results.filter((r) => r.status === "rejected");
+			const queued = results.length - failed.length;
+			if (queued > 0) {
+				toast.success(
+					`Queued ${queued} container update${queued === 1 ? "" : "s"}. Progress shows under Recent updates.`,
+				);
+			}
+			if (failed.length > 0) {
+				toast.error(
+					`${failed.length} could not be queued: ${dockerActionRequestError(failed[0].reason)}`,
+				);
+			}
+			queryClient.invalidateQueries({ queryKey: ["docker", "actions"] });
+		},
+	});
+	const updatingAll = updateAllMutation.isPending;
+	const updateAll = () => updateAllMutation.mutate(outdated);
 
 	if (isLoading) {
 		return (
@@ -248,10 +280,24 @@ const HostDetail = () => {
 
 			{/* Containers */}
 			<div className="card">
-				<div className="px-6 py-5 border-b border-secondary-200 dark:border-secondary-700">
+				<div className="px-6 py-5 border-b border-secondary-200 dark:border-secondary-700 flex flex-wrap items-center justify-between gap-3">
 					<h3 className="text-lg leading-6 font-medium text-secondary-900 dark:text-white">
 						Containers ({containers.length})
 					</h3>
+					{canManageDocker() && outdated.length > 0 && (
+						<button
+							type="button"
+							onClick={updateAll}
+							disabled={updatingAll}
+							className="btn-primary inline-flex items-center gap-2 disabled:opacity-60"
+							title="Pull the newest image and recreate every container that has an update or needs recreating"
+						>
+							<RefreshCw
+								className={`h-4 w-4 ${updatingAll ? "animate-spin" : ""}`}
+							/>
+							Update all ({outdated.length})
+						</button>
+					)}
 				</div>
 				<div className="md:hidden p-4 space-y-3">
 					{containers.map((container) => (
@@ -273,7 +319,17 @@ const HostDetail = () => {
 							>
 								{container.image_name}:{container.image_tag}
 							</p>
-							<UpdateStatusBadge status={container.update_status} />
+							<div className="flex items-center justify-between gap-2">
+								<UpdateStatusBadge status={container.update_status} />
+								{canManageDocker() && (
+									<DockerActionButton
+										start={() => dockerAPI.updateContainer(container.id)}
+										label="Update"
+										busyLabel="Updating…"
+										className="text-sm"
+									/>
+								)}
+							</div>
 						</div>
 					))}
 				</div>
@@ -325,13 +381,24 @@ const HostDetail = () => {
 										<UpdateStatusBadge status={container.update_status} />
 									</td>
 									<td className={`${tdClass} font-medium`}>
-										<Link
-											to={`/docker/containers/${container.id}`}
-											className={`${linkClass} inline-flex items-center`}
-										>
-											View
-											<ExternalLink className="ml-1 h-4 w-4" />
-										</Link>
+										<div className="flex items-center gap-4">
+											<Link
+												to={`/docker/containers/${container.id}`}
+												className={`${linkClass} inline-flex items-center`}
+											>
+												View
+												<ExternalLink className="ml-1 h-4 w-4" />
+											</Link>
+											{canManageDocker() && (
+												<DockerActionButton
+													start={() => dockerAPI.updateContainer(container.id)}
+													label="Update"
+													busyLabel={`Updating ${container.name}…`}
+													title={`Update ${container.name}: pull its image and recreate it`}
+													compact
+												/>
+											)}
+										</div>
 									</td>
 								</tr>
 							))}
@@ -339,6 +406,8 @@ const HostDetail = () => {
 					</table>
 				</div>
 			</div>
+
+			<DockerActionsList hostId={id} />
 
 			{/* Images */}
 			<div className="card">

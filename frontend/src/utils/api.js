@@ -242,6 +242,14 @@ export const adminHostsAPI = {
 
 export const dockerAPI = {
 	runImageChecks: () => api.post("/docker/image-checks/run"),
+	updateContainer: (id) =>
+		api.post(`/docker/containers/${encodeURIComponent(id)}/update`),
+	pullImage: (id, hostId) =>
+		api.post(`/docker/images/${encodeURIComponent(id)}/pull`, {
+			host_id: hostId,
+		}),
+	listActions: (params) => api.get("/docker/actions", { params }),
+	getAction: (id) => api.get(`/docker/actions/${encodeURIComponent(id)}`),
 };
 
 // Host Groups API

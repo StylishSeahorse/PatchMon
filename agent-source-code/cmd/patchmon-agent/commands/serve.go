@@ -502,6 +502,8 @@ func runServiceLoop(stopCh <-chan struct{}) error {
 			case "docker_image_check":
 				logger.Info("Running Docker image update check on server request...")
 				go triggerDockerImageCheck(ctx)
+			case "docker_action":
+				go runDockerAction(ctx, m.dockerAction)
 			case "run_patch":
 				endPatchRun, ok := beginPatchRun()
 				if !ok {
@@ -1421,6 +1423,8 @@ type wsMsg struct {
 	dryRun          bool
 	windowsPatch    packages.WindowsPatchRequest
 	patchParseError string
+	// docker_action fields
+	dockerAction dockerActionRequest
 	// rebootIfRequired asks for a reboot after a successful run iff the host
 	// still reports a pending reboot (scheduled runs of an auto-reboot policy).
 	rebootIfRequired bool
@@ -1898,6 +1902,10 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 			OpenSCAPEnabled           *bool                  `json:"openscap_enabled"`       // For compliance_scan: per-host toggle
 			DockerBenchEnabled        *bool                  `json:"docker_bench_enabled"`   // For compliance_scan: per-host toggle
 			RuleID                    string                 `json:"rule_id"`                // For remediate_rule: specific rule to remediate
+			ActionID                  string                 `json:"action_id"`              // For docker_action
+			Action                    string                 `json:"action"`                 // For docker_action: update_container or pull_image
+			ContainerID               string                 `json:"container_id"`           // For docker_action: update_container
+			Image                     string                 `json:"image"`                  // For docker_action: pull_image
 			JobID                     string                 `json:"job_id"`
 			ImageName                 string                 `json:"image_name"`      // For docker_image_scan: Docker image to scan
 			ContainerName             string                 `json:"container_name"`  // For docker_image_scan: container to scan
@@ -1950,6 +1958,16 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 		case "docker_image_check":
 			logger.Info("docker_image_check received")
 			dispatchWSMessage(out, wsMsg{kind: "docker_image_check"})
+		case "docker_action":
+			req := dockerActionRequest{ID: payload.ActionID, Action: payload.Action, ContainerID: payload.ContainerID, Image: payload.Image}
+			if err := req.validate(); err != nil {
+				logger.WithField("error", logutil.Sanitize(err.Error())).Warn("Invalid docker_action message")
+				continue
+			}
+			logger.WithFields(logutil.SanitizeMap(map[string]interface{}{
+				"action_id": req.ID, "action": req.Action, "container_id": req.ContainerID, "image": req.Image,
+			})).Info("docker_action received")
+			dispatchWSMessage(out, wsMsg{kind: "docker_action", dockerAction: req})
 		case "run_patch":
 			if payload.PatchRunID == "" {
 				logger.Warn("run_patch missing patch_run_id")

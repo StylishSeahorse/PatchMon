@@ -9,10 +9,12 @@ import {
 	Server,
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+import DockerActionButton from "../../components/docker/DockerActionButton";
 import UpdateStatusBadge, {
 	RecreateNeededBadge,
 } from "../../components/docker/UpdateStatusBadge";
-import api, { formatRelativeTime } from "../../utils/api";
+import { useAuth } from "../../contexts/AuthContext";
+import api, { dockerAPI, formatRelativeTime } from "../../utils/api";
 import {
 	describeCheckReason,
 	generateRegistryLink,
@@ -32,6 +34,7 @@ const Digest = ({ value }) =>
 
 const ImageDetail = () => {
 	const { id } = useParams();
+	const { canManageDocker } = useAuth();
 
 	const { data, isLoading, error } = useQuery({
 		queryKey: ["docker", "image", id],
@@ -85,6 +88,22 @@ const ImageDetail = () => {
 	}
 
 	const registryLink = generateRegistryLink(image.repository, image.source);
+	const canPull =
+		canManageDocker() &&
+		image.repository !== "<none>" &&
+		image.tag &&
+		image.tag !== "<none>";
+	const pullButton = (host, compact) => (
+		<DockerActionButton
+			start={() => dockerAPI.pullImage(image.id, host.id)}
+			label="Pull"
+			busyLabel="Pulling…"
+			icon="pull"
+			title={`Pull the newest ${image.repository}:${image.tag} on ${host.friendly_name || host.hostname}. Containers keep running the old image until they are updated.`}
+			compact={compact}
+			className={compact ? "" : "text-sm mt-2"}
+		/>
+	);
 	const updateCheck = image.update_check;
 
 	return (
@@ -534,6 +553,7 @@ const ImageDetail = () => {
 									{host.ip}
 								</p>
 							)}
+							{canPull && pullButton(host, false)}
 						</div>
 					))}
 				</div>
@@ -570,13 +590,16 @@ const ImageDetail = () => {
 										{host.ip || "-"}
 									</td>
 									<td className="px-3 sm:px-4 py-2 whitespace-nowrap text-sm font-medium">
-										<Link
-											to={`/hosts/${host.id}`}
-											className="text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-300 inline-flex items-center"
-										>
-											View
-											<ExternalLink className="ml-1 h-4 w-4" />
-										</Link>
+										<div className="flex items-center gap-4">
+											<Link
+												to={`/hosts/${host.id}`}
+												className="text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-300 inline-flex items-center"
+											>
+												View
+												<ExternalLink className="ml-1 h-4 w-4" />
+											</Link>
+											{canPull && pullButton(host, true)}
+										</div>
 									</td>
 								</tr>
 							))}

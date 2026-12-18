@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import DockerActionButton from "../components/docker/DockerActionButton";
+import DockerActionsList from "../components/docker/DockerActionsList";
 import UpdateStatusBadge, {
 	RecreateNeededBadge,
 } from "../components/docker/UpdateStatusBadge";
@@ -1032,6 +1034,17 @@ const Docker = () => {
 													<ExternalLink className="h-4 w-4" />
 													View
 												</Link>
+												{canManageDocker() && (
+													<DockerActionButton
+														start={() =>
+															dockerAPI.updateContainer(container.id)
+														}
+														label="Update"
+														busyLabel="Updating…"
+														title={`Update ${container.name}: pull its image and recreate it`}
+														compact
+													/>
+												)}
 												<button
 													type="button"
 													onClick={() => setDeleteContainerModal(container)}
@@ -1140,6 +1153,17 @@ const Docker = () => {
 															>
 																<ExternalLink className="h-4 w-4" />
 															</Link>
+															{canManageDocker() && (
+																<DockerActionButton
+																	start={() =>
+																		dockerAPI.updateContainer(container.id)
+																	}
+																	label="Update"
+																	busyLabel={`Updating ${container.name}…`}
+																	title={`Update ${container.name}: pull its image and recreate it`}
+																	compact
+																/>
+															)}
 															<button
 																type="button"
 																onClick={() =>
@@ -2137,7 +2161,7 @@ const Docker = () => {
 				</div>
 			</div>
 
-			{/* Delete Container Modal */}
+			{activeTab === "containers" && <DockerActionsList />}
 
 			{/* Delete Container Modal */}
 			{deleteContainerModal && (

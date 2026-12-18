@@ -8,12 +8,15 @@ import {
 	Server,
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+import DockerActionButton from "../../components/docker/DockerActionButton";
 import UpdateStatusBadge from "../../components/docker/UpdateStatusBadge";
-import api, { formatRelativeTime } from "../../utils/api";
+import { useAuth } from "../../contexts/AuthContext";
+import api, { dockerAPI, formatRelativeTime } from "../../utils/api";
 import { getSourceDisplayName, shortImageId } from "../../utils/docker";
 
 const ContainerDetail = () => {
 	const { id } = useParams();
+	const { canManageDocker } = useAuth();
 
 	const { data, isLoading, error } = useQuery({
 		queryKey: ["docker", "container", id],
@@ -96,9 +99,9 @@ const ContainerDetail = () => {
 					<ArrowLeft className="h-4 w-4 mr-2" />
 					Back to Docker
 				</Link>
-				<div className="flex items-center">
-					<Container className="h-8 w-8 text-secondary-400 mr-3" />
-					<div>
+				<div className="flex flex-wrap items-center gap-4">
+					<Container className="h-8 w-8 text-secondary-400" />
+					<div className="flex-1 min-w-0">
 						<div className="flex items-center gap-3">
 							<h1 className="text-2xl font-bold text-secondary-900 dark:text-white">
 								{container.name}
@@ -109,6 +112,14 @@ const ContainerDetail = () => {
 							Container ID: {container.container_id.substring(0, 12)}
 						</p>
 					</div>
+					{canManageDocker() && (
+						<DockerActionButton
+							start={() => dockerAPI.updateContainer(container.id)}
+							label="Update container"
+							busyLabel="Updating…"
+							title="Pull the newest image for this container's tag and recreate the container on it"
+						/>
+					)}
 				</div>
 			</div>
 

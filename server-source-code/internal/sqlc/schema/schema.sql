@@ -504,6 +504,23 @@ CREATE TABLE IF NOT EXISTS docker_host_images (
     PRIMARY KEY(host_id, image_id)
 );
 
+-- docker_actions
+CREATE TABLE IF NOT EXISTS docker_actions (
+    id TEXT PRIMARY KEY,
+    host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    target_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT,
+    output TEXT NOT NULL DEFAULT '',
+    requested_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at TIMESTAMP(3),
+    completed_at TIMESTAMP(3),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- docker_image_checks
 CREATE TABLE IF NOT EXISTS docker_image_checks (
     id TEXT PRIMARY KEY,

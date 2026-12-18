@@ -17,12 +17,13 @@ import (
 // DockerHandler handles Docker inventory routes.
 type DockerHandler struct {
 	docker   *store.DockerStore
+	hosts    *store.HostsStore
 	registry *agentregistry.Registry
 }
 
 // NewDockerHandler creates a new Docker handler.
-func NewDockerHandler(docker *store.DockerStore, registry *agentregistry.Registry) *DockerHandler {
-	return &DockerHandler{docker: docker, registry: registry}
+func NewDockerHandler(docker *store.DockerStore, hosts *store.HostsStore, registry *agentregistry.Registry) *DockerHandler {
+	return &DockerHandler{docker: docker, hosts: hosts, registry: registry}
 }
 
 var imageUpdateStatusFilters = map[string]bool{
