@@ -1,12 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, History } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dockerAPI, formatRelativeTime } from "../../utils/api";
 import {
 	DOCKER_ACTION_LABELS,
+	dockerActionStarter,
 	dockerActionStatusMeta,
 	isDockerActionActive,
 } from "../../utils/dockerActions";
+
+const INVENTORY_REFRESH_MS = 8000;
 
 /** Recent container updates and image pulls, optionally for one host. */
 export default function DockerActionsList({ hostId, limit = 10 }) {
@@ -23,6 +26,23 @@ export default function DockerActionsList({ hostId, limit = 10 }) {
 				: 30000,
 	});
 	const actions = data || [];
+
+	// When an update finishes, the agent sends a fresh inventory a few seconds
+	// later. Reload what the page shows about its containers and images then.
+	const queryClient = useQueryClient();
+	const activeCount = actions.filter((a) =>
+		isDockerActionActive(a.status),
+	).length;
+	const previousActive = useRef(0);
+	useEffect(() => {
+		const finished = activeCount < previousActive.current;
+		previousActive.current = activeCount;
+		if (!finished) return;
+		setTimeout(
+			() => queryClient.invalidateQueries({ queryKey: ["docker"] }),
+			INVENTORY_REFRESH_MS,
+		);
+	}, [activeCount, queryClient]);
 
 	return (
 		<div className="card">
@@ -43,6 +63,7 @@ export default function DockerActionsList({ hostId, limit = 10 }) {
 					{actions.map((a) => {
 						const meta = dockerActionStatusMeta(a.status);
 						const expanded = open === a.id;
+						const starter = dockerActionStarter(a);
 						return (
 							<li key={a.id} className="px-4 py-2 text-sm">
 								<button
@@ -68,11 +89,7 @@ export default function DockerActionsList({ hostId, limit = 10 }) {
 									</span>
 									<span className="ml-auto text-xs text-secondary-500 dark:text-secondary-400">
 										{formatRelativeTime(a.created_at)}
-										{a.requested_by
-											? ` by ${a.requested_by}`
-											: a.policy_name
-												? ` by policy ${a.policy_name}`
-												: ""}
+										{starter ? ` by ${starter}` : ""}
 									</span>
 								</button>
 								{a.message && (

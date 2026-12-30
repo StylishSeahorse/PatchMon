@@ -50,25 +50,8 @@ func (d *Integration) CheckImageUpdates(ctx context.Context, agentVersion string
 		return nil, err
 	}
 
-	var regCfg *registrytypes.ServiceConfig
-	if info, err := d.client.Info(ctx, client.InfoOptions{}); err != nil {
-		d.logger.WithError(err).Debug("Could not read Docker daemon registry settings")
-	} else {
-		regCfg = info.Info.RegistryConfig
-	}
-
-	creds, err := registry.LoadDockerConfig(registry.DefaultDockerConfigPath())
-	if err != nil {
-		d.logger.WithError(err).Warn("Could not read Docker registry credentials, checking anonymously")
-	}
-
-	resolver := &registry.Client{
-		Credentials: creds.Lookup,
-		Insecure:    insecureMatcher(regCfg, lookupHostAddrs),
-		UserAgent:   "patchmon-agent/" + agentVersion,
-	}
-
-	results := runImageChecks(ctx, planImageChecks(images, d.pinnedDigests(ctx)), resolver)
+	resolver := d.registryClient(ctx, agentVersion)
+	results := runImageChecks(ctx, planImageChecks(images, d.pinnedDigests(ctx), d.locallyBuilt(ctx, images)), resolver)
 	resolver.CloseIdleConnections()
 	if len(results) > models.MaxImageCheckResults {
 		d.logger.WithField("results", len(results)).Warn("Too many Docker images to report, truncating update check results")
@@ -98,6 +81,26 @@ func (d *Integration) CheckImageUpdates(ctx context.Context, agentVersion string
 		AgentVersion: agentVersion,
 		Results:      results,
 	}, nil
+}
+
+// registryClient talks to registries with the daemon's registry settings and
+// the host's docker login credentials.
+func (d *Integration) registryClient(ctx context.Context, agentVersion string) *registry.Client {
+	var regCfg *registrytypes.ServiceConfig
+	if info, err := d.client.Info(ctx, client.InfoOptions{}); err != nil {
+		d.logger.WithError(err).Debug("Could not read Docker daemon registry settings")
+	} else {
+		regCfg = info.Info.RegistryConfig
+	}
+	creds, err := registry.LoadDockerConfig(registry.DefaultDockerConfigPath())
+	if err != nil {
+		d.logger.WithError(err).Warn("Could not read Docker registry credentials, using registries anonymously")
+	}
+	return &registry.Client{
+		Credentials: creds.Lookup,
+		Insecure:    insecureMatcher(regCfg, lookupHostAddrs),
+		UserAgent:   "patchmon-agent/" + agentVersion,
+	}
 }
 
 type pinnedRefs map[string]map[string]bool
@@ -141,7 +144,9 @@ func (d *Integration) pinnedDigests(ctx context.Context) pinnedRefs {
 	return pinned
 }
 
-func planImageChecks(images []image.Summary, pinned pinnedRefs) []checkTarget {
+// planImageChecks decides what each image needs. builtHere holds the IDs of
+// images Docker recorded as built on this host.
+func planImageChecks(images []image.Summary, pinned pinnedRefs, builtHere map[string]bool) []checkTarget {
 	var targets []checkTarget
 	for _, img := range images {
 		emitted := make(map[string]bool)
@@ -159,7 +164,7 @@ func planImageChecks(images []image.Summary, pinned pinnedRefs) []checkTarget {
 				t.result.LocalDigest = row.RepoDigests[0]
 			}
 			switch {
-			case len(img.RepoDigests) == 0:
+			case len(img.RepoDigests) == 0, builtHere[img.ID] && row.Tag != noneTag && row.Tag != "":
 				t.result.Status = models.ImageCheckLocalBuild
 			case row.Tag == noneTag && pinned.has(row.Repository, row.RepoDigests):
 				t.result.Status = models.ImageCheckPinned
@@ -266,6 +271,10 @@ func runImageChecks(ctx context.Context, targets []checkTarget, resolver manifes
 		if t.needsRemote {
 			out := outcomes[t.ref]
 			switch {
+			case out.err != nil && t.ref.Host == localhostRegistry:
+				// Nothing on this host serves the image, so it was built here.
+				r.Status = models.ImageCheckLocalBuild
+				r.Registry = ""
 			case out.err != nil:
 				r.Status = models.ImageCheckUnknown
 				r.Reason = reasonFor(out.err)
@@ -294,7 +303,7 @@ func reasonFor(err error) string {
 		return models.ImageCheckReasonUnsupportedAuth
 	case errors.Is(err, registry.ErrInsecureDisallowed):
 		return models.ImageCheckReasonInsecureDisallowed
-	case errors.Is(err, registry.ErrNoDigest):
+	case errors.Is(err, registry.ErrNoDigest), errors.Is(err, registry.ErrNotRegistry):
 		return models.ImageCheckReasonNoDigest
 	default:
 		return models.ImageCheckReasonUnreachable

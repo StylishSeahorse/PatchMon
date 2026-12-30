@@ -188,6 +188,7 @@ type DockerAction struct {
 	CompletedAt       pgtype.Timestamp `json:"completed_at"`
 	UpdatedAt         pgtype.Timestamp `json:"updated_at"`
 	PolicyName        *string          `json:"policy_name"`
+	Scheduled         bool             `json:"scheduled"`
 }
 
 type DockerContainer struct {
@@ -275,6 +276,17 @@ type DockerNetwork struct {
 	CreatedAt      pgtype.Timestamp `json:"created_at"`
 	UpdatedAt      pgtype.Timestamp `json:"updated_at"`
 	LastChecked    pgtype.Timestamp `json:"last_checked"`
+}
+
+type DockerUpdateSchedule struct {
+	ID              string           `json:"id"`
+	HostID          string           `json:"host_id"`
+	ContainerNames  []string         `json:"container_names"`
+	RecurrenceCron  *string          `json:"recurrence_cron"`
+	NextRunAt       pgtype.Timestamp `json:"next_run_at"`
+	LastRunAt       pgtype.Timestamp `json:"last_run_at"`
+	CreatedByUserID *string          `json:"created_by_user_id"`
+	CreatedAt       pgtype.Timestamp `json:"created_at"`
 }
 
 type DockerVolume struct {

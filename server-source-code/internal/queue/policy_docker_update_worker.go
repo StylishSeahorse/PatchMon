@@ -100,21 +100,16 @@ func (h *PolicyDockerUpdateHandler) updateHost(ctx context.Context, p PolicyDock
 		if !dockeractions.ContainerIDRe.MatchString(c.ContainerID) {
 			continue
 		}
-		_, err := dockeractions.Start(ctx, h.docker, h.agents, dockeractions.Request{
-			HostID:     p.HostID,
-			APIID:      apiID,
-			Action:     store.DockerActionUpdateContainer,
-			Target:     c.ContainerID,
-			TargetName: c.Name,
-			Fields:     map[string]string{"container_id": c.ContainerID},
-			PolicyName: &policyName,
-		})
+		req := dockeractions.UpdateContainer(p.HostID, apiID, c.ContainerID, c.Name)
+		req.PolicyName = &policyName
+		_, err := dockeractions.Start(ctx, h.docker, h.agents, req)
 		switch {
 		case err == nil:
 			started++
 		case errors.Is(err, dockeractions.ErrAgentOffline):
-			log.Info("policy_docker_update: agent offline, skipping host")
-			return
+			if err := dockeractions.Fail(ctx, h.docker, req, dockerAgentOfflineMessage); err != nil && !errors.Is(err, store.ErrDockerActionInProgress) {
+				log.Error("policy_docker_update: record offline agent", "container", c.Name, "error", err)
+			}
 		case errors.Is(err, store.ErrDockerActionInProgress):
 			busy++
 		default:

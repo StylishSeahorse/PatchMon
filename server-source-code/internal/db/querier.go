@@ -13,6 +13,8 @@ import (
 type Querier interface {
 	AbortPendingPatchRunItems(ctx context.Context, arg AbortPendingPatchRunItemsParams) error
 	ActivateScheduledPatchRun(ctx context.Context, id string) (int64, error)
+	// Compare-and-swap on the occurrence so only one worker runs it.
+	AdvanceDockerUpdateSchedule(ctx context.Context, arg AdvanceDockerUpdateScheduleParams) (int64, error)
 	// Bulk insert N host_packages rows in a single statement. Replaces the legacy
 	// InsertHostPackage and InsertHostPackageWithWUA per-row inserts — one path
 	// now covers Linux/FreeBSD (all wua_* columns NULL) and Windows (wua_* set).
@@ -135,6 +137,8 @@ type Querier interface {
 	CountComplianceScansHistory(ctx context.Context, arg CountComplianceScansHistoryParams) (int64, error)
 	CountContainers(ctx context.Context, arg CountContainersParams) (int32, error)
 	CountContainersByImageID(ctx context.Context, imageID *string) (int32, error)
+	CountDockerActions(ctx context.Context, arg CountDockerActionsParams) (int64, error)
+	CountDockerActionsByStatus(ctx context.Context) ([]CountDockerActionsByStatusRow, error)
 	// Dashboard stats
 	CountDockerHosts(ctx context.Context) (int32, error)
 	CountEnabledHostRepositories(ctx context.Context) (int32, error)
@@ -171,6 +175,7 @@ type Querier interface {
 	CreateComplianceScan(ctx context.Context, arg CreateComplianceScanParams) (ComplianceScan, error)
 	CreateDiscordUser(ctx context.Context, arg CreateDiscordUserParams) error
 	CreateDockerAction(ctx context.Context, arg CreateDockerActionParams) error
+	CreateDockerUpdateSchedule(ctx context.Context, arg CreateDockerUpdateScheduleParams) error
 	CreateHost(ctx context.Context, arg CreateHostParams) error
 	CreateHostGroup(ctx context.Context, arg CreateHostGroupParams) error
 	CreateNotificationDestination(ctx context.Context, arg CreateNotificationDestinationParams) (NotificationDestination, error)
@@ -192,6 +197,7 @@ type Querier interface {
 	DeleteContainer(ctx context.Context, id string) error
 	DeleteContainersByIDs(ctx context.Context, dollar_1 []string) error
 	DeleteDashboardPreferencesByUserID(ctx context.Context, userID string) error
+	DeleteDockerUpdateSchedule(ctx context.Context, id string) (int64, error)
 	DeleteExpiredSessions(ctx context.Context) error
 	DeleteExpiredTrustedDevices(ctx context.Context) error
 	DeleteHost(ctx context.Context, id string) error
@@ -249,6 +255,7 @@ type Querier interface {
 	FindSessionWithTfaBypass(ctx context.Context, arg FindSessionWithTfaBypassParams) (FindSessionWithTfaBypassRow, error)
 	FindValidTrustedDevice(ctx context.Context, arg FindValidTrustedDeviceParams) (UserTrustedDevice, error)
 	FinishDockerAction(ctx context.Context, arg FinishDockerActionParams) (int64, error)
+	FinishOneTimeDockerUpdateSchedule(ctx context.Context, arg FinishOneTimeDockerUpdateScheduleParams) (int64, error)
 	GetAcceptedVersionsByUserID(ctx context.Context, userID string) ([]string, error)
 	GetAlertActionByName(ctx context.Context, name string) (AlertAction, error)
 	GetAlertByID(ctx context.Context, id string) (GetAlertByIDRow, error)
@@ -283,7 +290,6 @@ type Querier interface {
 	GetDirectPatchPolicyAssignment(ctx context.Context, targetID string) (PatchPolicy, error)
 	// Hosts (include hosts with containers, volumes, or networks)
 	GetDistinctDockerHostIDs(ctx context.Context) ([]string, error)
-	GetDockerActionByID(ctx context.Context, id string) (DockerAction, error)
 	GetDockerDashboardStats(ctx context.Context) (GetDockerDashboardStatsRow, error)
 	GetDockerHostsByIDs(ctx context.Context, dollar_1 []string) ([]GetDockerHostsByIDsRow, error)
 	GetDockerHostsMinimalByIDs(ctx context.Context, dollar_1 []string) ([]GetDockerHostsMinimalByIDsRow, error)
@@ -514,6 +520,8 @@ type Querier interface {
 	ListDockerHostAPIIDs(ctx context.Context) ([]ListDockerHostAPIIDsRow, error)
 	ListDockerHostsPaginated(ctx context.Context, arg ListDockerHostsPaginatedParams) ([]ListDockerHostsPaginatedRow, error)
 	ListDockerImageChecksByHost(ctx context.Context, hostID string) ([]ListDockerImageChecksByHostRow, error)
+	ListDockerUpdateSchedules(ctx context.Context, hostID *string) ([]ListDockerUpdateSchedulesRow, error)
+	ListDueDockerUpdateSchedules(ctx context.Context, nextRunAt pgtype.Timestamp) ([]DockerUpdateSchedule, error)
 	ListExistingHostApiIDs(ctx context.Context, dollar_1 []string) ([]string, error)
 	ListHostGroups(ctx context.Context) ([]HostGroup, error)
 	ListHostGroupsWithHostCount(ctx context.Context) ([]ListHostGroupsWithHostCountRow, error)
@@ -549,6 +557,7 @@ type Querier interface {
 	// The 'status' filter accepts an exact status value. The pseudo-value
 	// 'active' matches the in-flight runs that block a host: queued, pending_validation, running.
 	ListPatchRuns(ctx context.Context, arg ListPatchRunsParams) ([]ListPatchRunsRow, error)
+	ListPatchRunsByIDs(ctx context.Context, dollar_1 []string) ([]ListPatchRunsByIDsRow, error)
 	ListPatchRunsByPackage(ctx context.Context, arg ListPatchRunsByPackageParams) ([]ListPatchRunsByPackageRow, error)
 	ListPatchRunsByStatus(ctx context.Context, hostIds []string) ([]ListPatchRunsByStatusRow, error)
 	ListPatchRunsOrderByCompletedAt(ctx context.Context, arg ListPatchRunsOrderByCompletedAtParams) ([]ListPatchRunsOrderByCompletedAtRow, error)
@@ -564,6 +573,9 @@ type Querier interface {
 	ListRecentPatchRuns(ctx context.Context, arg ListRecentPatchRunsParams) ([]ListRecentPatchRunsRow, error)
 	ListRepositories(ctx context.Context, arg ListRepositoriesParams) ([]ListRepositoriesRow, error)
 	ListRoles(ctx context.Context) ([]RolePermission, error)
+	// One page of patch runs and Docker actions together; docker_only leaves the
+	// patch runs out.
+	ListRunHistory(ctx context.Context, arg ListRunHistoryParams) ([]ListRunHistoryRow, error)
 	ListScheduledReports(ctx context.Context) ([]ScheduledReport, error)
 	ListScheduledReportsDue(ctx context.Context, nextRunAt pgtype.Timestamp) ([]ScheduledReport, error)
 	ListSessionsByUserID(ctx context.Context, userID string) ([]UserSession, error)

@@ -157,7 +157,9 @@ func Mux(opts MuxOpts) *asynq.ServeMux {
 	mux.Handle(TypeRunPatch, wrap(TypeRunPatch, NewRunPatchHandler(registry, patchRunsStore, opts.PoolCache, opts.QueueClient, log)))
 	patchPoliciesStore := store.NewPatchPoliciesStore(&hostctx.DBResolver{Default: db})
 	mux.Handle(TypePatchPolicyScheduleDispatch, wrap(TypePatchPolicyScheduleDispatch, NewPatchPolicyScheduleHandler(db, opts.PoolCache, patchRunsStore, patchPoliciesStore, opts.QueueClient, log)))
-	mux.Handle(TypePolicyDockerUpdate, wrap(TypePolicyDockerUpdate, NewPolicyDockerUpdateHandler(opts.PoolCache, store.NewDockerStore(&hostctx.DBResolver{Default: db}), registry, log)))
+	dockerStore := store.NewDockerStore(&hostctx.DBResolver{Default: db})
+	mux.Handle(TypePolicyDockerUpdate, wrap(TypePolicyDockerUpdate, NewPolicyDockerUpdateHandler(opts.PoolCache, dockerStore, registry, log)))
+	mux.Handle(TypeDockerScheduleDispatch, wrap(TypeDockerScheduleDispatch, NewDockerScheduleHandler(db, opts.PoolCache, dockerStore, registry, log)))
 	mux.Handle(TypeMetricsSend, wrap(TypeMetricsSend, NewMetricsSendHandler(db, opts.PoolCache, opts.ServerVersion, log)))
 	return mux
 }
@@ -319,6 +321,16 @@ func NewScheduler(opts asynq.RedisClientOpt, db *database.DB, log *slog.Logger) 
 	// is deliberately skipped.
 	patchPolicyScheduleTask := asynq.NewTask(TypePatchPolicyScheduleDispatch, nil)
 	if _, err := scheduler.Register("* * * * *", patchPolicyScheduleTask,
+		asynq.Queue(QueuePatchPolicySchedule),
+		asynq.Unique(50*time.Second),
+		asynq.MaxRetry(0),
+		asynq.Retention(AutomationRetention)); err != nil {
+		return nil, err
+	}
+
+	// Docker updates scheduled for chosen containers, on the same terms.
+	dockerScheduleTask := asynq.NewTask(TypeDockerScheduleDispatch, nil)
+	if _, err := scheduler.Register("* * * * *", dockerScheduleTask,
 		asynq.Queue(QueuePatchPolicySchedule),
 		asynq.Unique(50*time.Second),
 		asynq.MaxRetry(0),

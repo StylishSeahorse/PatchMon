@@ -2373,6 +2373,8 @@ Long package names in the desktop **Type** column are shortened with an ellipsis
 
 #### Pagination and page size
 
+Docker container updates and image pulls are listed together with patch runs. In the API they are included with `include_docker=true`, or on their own with `patch_type=docker`.
+
 The table is paginated server-side via `GET /patching/runs?limit=<N>&offset=<M>`. The default is 25 rows per page. You can change the page size to 50, 100, or 200 from the dropdown at the bottom; your choice is remembered in `localStorage` under `patching-runs-limit`.
 
 The runs list is sorted by `created_at` descending by default, with newest runs at the top. The server also accepts `sort_by` (`created_at`, `started_at`, `completed_at`, `status`) and `sort_dir` (`asc`, `desc`) but the UI does not expose sort controls today; filter and paginate to narrow the window instead.
@@ -2949,7 +2951,7 @@ Hosts whose agent is offline are skipped, so check them again once they reconnec
 | **Recreate needed** | A newer image for the container's tag is already pulled on this host, but the container still runs the old one. Use **Update** on the container to recreate it on the newer image. Shown for containers, and as a count on images. |
 | **Up to date** | The registry's image for this tag matches the one on the host. Hover to see when it was checked. |
 | **Unknown** | The check ran but could not reach a conclusion. Hover to see the reason (below). PatchMon never shows an inconclusive check as up to date. |
-| **Local build** | The image was built on the host rather than pulled, so there is no registry image to compare with. |
+| **Local build** | The image was built on the host rather than pulled, so there is no registry image to compare with. This includes `localhost/...` images when no registry answers on the host. |
 | **Pinned digest** | A container refers to this image by its digest (`image@sha256:...`), so the image behind that reference cannot change. |
 | **Untagged** | The image has no tag to check, for example an old copy left behind after a newer pull took over its tag. |
 | **Not checked** | No check has reported for this image yet: the agent has not run one, the check is switched off, or the agent is older than this feature. |
@@ -2966,7 +2968,7 @@ Reasons for an **Unknown** result:
 | The registry could not be reached | The host has no outbound HTTPS access to the registry, DNS fails, or a proxy or firewall is in the way. |
 | An authentication method the agent does not support | The registry asked for a login scheme other than the standard token or basic login. |
 | Served over plain HTTP and not marked insecure | The registry has no HTTPS. Add it to `insecure-registries` in the Docker daemon configuration on the host, as you would to pull from it. |
-| The registry did not return a digest | The registry answered without identifying the image, or the local image has no digest for this repository. |
+| The registry did not return a digest | The registry answered without identifying the image, something that is not a registry answered at that address (for example a web page), or the local image has no digest for this repository. |
 
 When an image moves to **Update available** on a host, PatchMon raises a `container_image_update_available` event once for that host and image. It does not repeat on later checks while the update is still outstanding.
 
@@ -2980,7 +2982,8 @@ Users with `can_manage_docker` can update containers and pull images from the we
 
 - as an icon on each row of the **Containers** tab and on the per-host Docker view;
 - as **Update container** at the top of the container detail page;
-- as **Update all (N)** on the per-host Docker view, for every container whose status is **Update available** or **Recreate needed**.
+- as **Update all (N)** on the per-host Docker view, for every container whose status is **Update available** or **Recreate needed**;
+- on a host's page, under **Docker → Containers**: an icon on each row, and **Update now** for the containers you tick. **Select all with updates** ticks every container that has one.
 
 The agent:
 
@@ -2995,13 +2998,26 @@ A container that was already running the newest image is left alone, and the act
 
 Things to know:
 
+- **Images built on the host.** A **Local build** image has nothing to pull. **Update** moves the container to the host's current build of its tag, or reports that it already runs it. To change the image, rebuild it first.
+- **When the old image is gone.** Docker's containerd image store deletes an image once a rebuild takes over its tag. The agent then recognises the image's environment variables by their position after `PATH`, but cannot tell whether the container's command, labels or working directory came from the image, so it keeps them. The log says when this happened and when the command differs from the new image's.
 - **Compose stacks.** A Compose-managed container keeps its Compose labels and stays part of its project. If you later change the stack's `compose.yaml`, run `docker compose up -d` as usual; Compose may recreate the container once more.
 - **Containers sharing a network namespace.** Containers started with `--network container:<name>` pointing at the updated container lose their network until they are restarted.
 - **One at a time.** Each host's agent runs one update or pull at a time, in the order they arrive. A second request for the same container or image is refused while the first is queued or running.
 
 #### Scheduled updates
 
-To update containers on a schedule rather than by hand, tick **Also update Docker containers** on a patch policy that has a **Repeat** schedule, and assign the policy to the hosts. At each scheduled time PatchMon updates every container on those hosts showing **Update available** or **Recreate needed**. Containers labelled `patchmon.auto-update=false` are left out. See [Recurring Runs](#recurring-runs) for details.
+There are two ways to update containers on a schedule.
+
+**Chosen containers on one host.** On the host's page open **Docker → Containers**, tick the containers and click **Schedule**. Pick **Once** with a date and time, or **Every day**, **Every week** or **Every month**. Times are in the organization timezone. **Scheduled updates**, below the table, lists what is scheduled, with **Cancel** on each.
+
+- At each scheduled time the agent does what **Update** does, so a container whose image has not changed is left running.
+- Containers are remembered by name, so a repeating schedule keeps working after a container is recreated.
+- The label `patchmon.auto-update=false` does not apply here, because you chose the containers yourself.
+- If the agent is offline, a container no longer exists, or PatchMon itself was down for more than 30 minutes past the time, the update is recorded as **Failed** with the reason. A repeating schedule carries on with its next time.
+
+**Everything on a policy's hosts.** Tick **Also update Docker containers** on a patch policy that has a **Repeat** schedule, and assign the policy to the hosts. At each scheduled time PatchMon updates every container on those hosts showing **Update available** or **Recreate needed**. Containers labelled `patchmon.auto-update=false` are left out. If a host's agent is offline, those updates are recorded as **Failed**. See [Recurring Runs](#recurring-runs) for details.
+
+**API.** `POST /docker/update-schedules` takes `host_id`, `container_ids` and either `run_at` (`YYYY-MM-DDTHH:MM`, organization timezone) or `recurrence_cron`. `GET /docker/update-schedules?host_id=` lists them and `DELETE /docker/update-schedules/:id` cancels one.
 
 #### Pull an image
 
@@ -3010,6 +3026,8 @@ On the image detail page, **Pull** next to a host pulls the newest image for tha
 #### Following an update
 
 The button spins while the agent works, then a message reports the result. **Recent updates** (below the containers on the **Containers** tab, and on the per-host Docker view) lists each update and pull with its status (**Queued**, **Running**, **Completed** or **Failed**), who started it, and the agent's message. Click a row to see the agent's step-by-step log.
+
+Updates and pulls also appear with patch runs under **Patching → Runs & History**, and count in the totals at the top of that page. A failed one shows its reason in the list, and **View** opens its log. Choose **Docker** in the **Type** filter to see only these. The host's own **Patching** tab lists them too.
 
 After an update the agent sends a fresh inventory and runs an image update check, so the container's status is current within a few seconds.
 

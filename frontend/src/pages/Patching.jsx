@@ -64,7 +64,7 @@ import {
 	describeRecurrence,
 	parseRecurrenceCron,
 } from "../utils/patchRecurrence";
-import { hasExtraDependencies } from "../utils/patchRun";
+import { hasExtraDependencies, isDockerRun, runPath } from "../utils/patchRun";
 
 const PATCHING_TABS = [
 	{ id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -149,6 +149,7 @@ const Patching = () => {
 			patchingAPI.getRuns({
 				...(runsFilterStatus ? { status: runsFilterStatus } : {}),
 				...(runsFilterType ? { patch_type: runsFilterType } : {}),
+				include_docker: true,
 				limit: runsLimit,
 				offset: (runsPage - 1) * runsLimit,
 			}),
@@ -192,7 +193,8 @@ const Patching = () => {
 		"approved",
 		"scheduled",
 	]);
-	const deletableRuns = runs.filter((r) => deletableStatuses.has(r.status));
+	const isDeletable = (r) => deletableStatuses.has(r.status) && !isDockerRun(r);
+	const deletableRuns = runs.filter(isDeletable);
 	const allDeletableSelected =
 		deletableRuns.length > 0 &&
 		deletableRuns.every((r) => selectedRunIds.has(r.id));
@@ -606,6 +608,7 @@ const TYPE_OPTIONS = [
 	{ value: "patch_all", label: "Patch all" },
 	{ value: "patch_package", label: "Patch package" },
 	{ value: "release_upgrade", label: "Release upgrade" },
+	{ value: "docker", label: "Docker" },
 ];
 
 /**
@@ -691,7 +694,7 @@ function RunRowActions({
 				</button>
 			)}
 			<Link
-				to={`/patching/runs/${run.id}`}
+				to={runPath(run)}
 				className={
 					isMobile
 						? "inline-flex items-center justify-center gap-1.5 text-sm px-3 py-2 rounded-md min-h-[44px] border border-secondary-300 dark:border-secondary-600 text-primary-600 dark:text-primary-400 hover:bg-secondary-50 dark:hover:bg-secondary-700"
@@ -701,6 +704,18 @@ function RunRowActions({
 				View
 			</Link>
 		</>
+	);
+}
+
+function DockerRunError({ run }) {
+	if (!isDockerRun(run) || !run.error_message) return null;
+	return (
+		<p
+			className="text-xs text-red-600 dark:text-red-400 truncate"
+			title={run.error_message}
+		>
+			{run.error_message}
+		</p>
 	);
 }
 
@@ -947,11 +962,10 @@ function RunsTab({
 							<div className="text-center py-8">
 								<History className="h-12 w-12 text-secondary-400 mx-auto mb-4" />
 								<p className="text-secondary-500 dark:text-white">
-									No patch runs yet
+									No runs yet
 								</p>
 								<p className="text-sm text-secondary-400 dark:text-white mt-2">
-									Patch runs triggered from the Overview tab or from host detail
-									pages will appear here
+									Patch runs and Docker updates will appear here
 								</p>
 							</div>
 						)}
@@ -961,7 +975,8 @@ function RunsTab({
 						{/* Mobile cards (§20.2) */}
 						<div className="md:hidden p-3 space-y-3">
 							{runs.map((run) => {
-								const isDeletable = deletableStatuses.has(run.status);
+								const isDeletable =
+									deletableStatuses.has(run.status) && !isDockerRun(run);
 								const isApprovable = approvableStatuses.has(run.status);
 								const isSelectedForDelete = selectedRunIds.has(run.id);
 								const isSelectedForApprove = selectedApproveIds.has(run.id);
@@ -989,6 +1004,7 @@ function RunsTab({
 												</div>
 												<div className="mt-1">
 													<CompactPackageSummary run={run} />
+													<DockerRunError run={run} />
 												</div>
 											</div>
 											<div className="flex items-center gap-1 shrink-0">
@@ -1174,7 +1190,8 @@ function RunsTab({
 								</thead>
 								<tbody className="bg-white dark:bg-secondary-800 divide-y divide-secondary-200 dark:divide-secondary-600">
 									{runs.map((run) => {
-										const isDeletable = deletableStatuses.has(run.status);
+										const isDeletable =
+											deletableStatuses.has(run.status) && !isDockerRun(run);
 										const isApprovable = approvableStatuses.has(run.status);
 										const isSelectedForDelete = selectedRunIds.has(run.id);
 										const isSelectedForApprove = selectedApproveIds.has(run.id);
@@ -1239,6 +1256,7 @@ function RunsTab({
 												<td className="px-3 sm:px-4 py-2 text-sm text-secondary-900 dark:text-white min-w-0">
 													<div className="min-w-0 max-w-[320px] overflow-hidden">
 														<CompactPackageSummary run={run} />
+														<DockerRunError run={run} />
 													</div>
 												</td>
 												<td className="px-3 sm:px-4 py-2 whitespace-nowrap">

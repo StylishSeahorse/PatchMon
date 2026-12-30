@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"patchmon-agent/internal/integrations/docker/registry"
+	"patchmon-agent/internal/pkgversion"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	registrytypes "github.com/moby/moby/api/types/registry"
@@ -43,20 +45,18 @@ type credentialLookup func(ctx context.Context, host string) (registry.Credentia
 type Updater struct {
 	api         updateAPI
 	credentials credentialLookup
+	resolver    manifestResolver
 	Log         func(string)
 }
 
 // NewUpdater returns an Updater for the integration's Docker connection, using
 // the registry logins in the host's Docker config for pulls.
-func (d *Integration) NewUpdater() (*Updater, error) {
+func (d *Integration) NewUpdater(ctx context.Context) (*Updater, error) {
 	if d.client == nil && !d.IsAvailable() {
 		return nil, ErrDockerUnavailable
 	}
-	creds, err := registry.LoadDockerConfig(registry.DefaultDockerConfigPath())
-	if err != nil {
-		d.logger.WithError(err).Debug("No Docker config for registry logins, pulling anonymously")
-	}
-	return &Updater{api: d.client, credentials: creds.Lookup, Log: func(string) {}}, nil
+	reg := d.registryClient(ctx, pkgversion.Version)
+	return &Updater{api: d.client, credentials: reg.Credentials, resolver: reg, Log: func(string) {}}, nil
 }
 
 func (u *Updater) logf(format string, args ...any) {
@@ -87,6 +87,9 @@ func (u *Updater) PullImage(ctx context.Context, ref string) (PullResult, error)
 	res := PullResult{Reference: pullRef}
 	var platform *ocispec.Platform
 	if old, err := u.api.ImageInspect(ctx, pullRef); err == nil {
+		if u.isLocalBuild(ctx, parsed, old) {
+			return res, fmt.Errorf("%w: %s was built on this host, so there is no registry copy to pull. Rebuild it to change it", ErrNotUpdatable, pullRef)
+		}
 		res.OldImageID = old.ID
 		if old.Os != "" && old.Architecture != "" {
 			platform = &ocispec.Platform{OS: old.Os, Architecture: old.Architecture, Variant: old.Variant}
@@ -167,11 +170,13 @@ type UpdateResult struct {
 	OldContainerID string
 	NewContainerID string // "" when nothing needed to change
 	Recreated      bool
+	LocalBuild     bool // the image was built on this host, so nothing was pulled
 }
 
 // UpdateContainer pulls the image a container was started from and, when the
 // container is not already running the newest copy, recreates it with the
-// same settings on that image. The old container is kept until the new one
+// same settings on that image. An image built on this host is not pulled: the
+// container moves to the host's current build of it. The old container is kept until the new one
 // has started, and restored if anything goes wrong.
 func (u *Updater) UpdateContainer(ctx context.Context, containerID string) (UpdateResult, error) {
 	inspected, err := u.api.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
@@ -195,17 +200,30 @@ func (u *Updater) UpdateContainer(ctx context.Context, containerID string) (Upda
 	pullRef := repoTagKey(parsed.Repository, parsed.Tag)
 	res.Image = pullRef
 
+	// Docker's containerd image store deletes an image once its tag moves on,
+	// even while a container runs on it.
 	oldImage, err := u.api.ImageInspect(ctx, old.Image)
-	if err != nil {
+	oldImageGone := cerrdefs.IsNotFound(err)
+	if err != nil && !oldImageGone {
 		return res, fmt.Errorf("inspect current image: %w", err)
 	}
 	var platform *ocispec.Platform
 	if oldImage.Os != "" && oldImage.Architecture != "" {
 		platform = &ocispec.Platform{OS: oldImage.Os, Architecture: oldImage.Architecture, Variant: oldImage.Variant}
 	}
-	pulled, err := u.pull(ctx, pullRef, platform, PullResult{Reference: pullRef, OldImageID: old.Image})
-	if err != nil {
-		return res, err
+	pulled := PullResult{Reference: pullRef, OldImageID: old.Image}
+	current, err := u.api.ImageInspect(ctx, pullRef)
+	switch {
+	case err == nil && u.isLocalBuild(ctx, parsed, current):
+		res.LocalBuild = true
+		pulled.NewImageID = current.ID
+		u.logf("%s was built on this host, so there is nothing to pull; using the build here (%s)", pullRef, shortID(current.ID))
+	case err != nil && len(oldImage.RepoDigests) > 0 && u.isLocalBuild(ctx, parsed, oldImage):
+		return res, fmt.Errorf("%w: %s was built on this host and is no longer tagged here. Rebuild it, then update %s", ErrNotUpdatable, pullRef, name)
+	default:
+		if pulled, err = u.pull(ctx, pullRef, platform, pulled); err != nil {
+			return res, err
+		}
 	}
 	if pulled.NewImageID == old.Image {
 		u.logf("%s already runs the newest image, nothing to recreate", name)
@@ -215,6 +233,15 @@ func (u *Updater) UpdateContainer(ctx context.Context, containerID string) (Upda
 	var imageConfig *ocispec.ImageConfig
 	if oldImage.Config != nil {
 		imageConfig = &oldImage.Config.ImageConfig
+	}
+	if oldImageGone {
+		u.logf("The image %s runs on is no longer on this host, so some of its defaults cannot be told apart from the container's own settings", name)
+		if next, err := u.api.ImageInspect(ctx, pulled.NewImageID); err == nil && next.Config != nil {
+			imageConfig = &ocispec.ImageConfig{Env: envFromImage(old.Config.Env, next.Config.Env)}
+			if !slices.Equal(old.Config.Cmd, next.Config.Cmd) || !slices.Equal(old.Config.Entrypoint, next.Config.Entrypoint) {
+				u.logf("Keeping the container's command %q %q; the new image's is %q %q. If the image's command changed, recreate the container yourself to pick it up", old.Config.Entrypoint, old.Config.Cmd, next.Config.Entrypoint, next.Config.Cmd)
+			}
+		}
 	}
 	config := recreateConfig(old.Config, imageConfig, old.ID, pullRef)
 	hostConfig := *old.HostConfig
@@ -346,6 +373,22 @@ func recreateConfig(old *container.Config, oldImage *ocispec.ImageConfig, oldID,
 		}
 	}
 	return &c
+}
+
+// envFromImage returns the part of a container's environment that came from
+// its image, for when that image is gone. Docker lists the variables given to
+// the container first and then the image's, which start with PATH. It returns
+// nothing when PATH does not match the new image's, as the container may then
+// have set it itself.
+func envFromImage(env, newImageEnv []string) []string {
+	if len(newImageEnv) == 0 || !strings.HasPrefix(newImageEnv[0], "PATH=") {
+		return nil
+	}
+	i := slices.Index(env, newImageEnv[0])
+	if i < 0 {
+		return nil
+	}
+	return env[i:]
 }
 
 func withoutItems(list, remove []string) []string {

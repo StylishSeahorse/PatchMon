@@ -39,7 +39,27 @@ type Request struct {
 	// Fields are added to the agent message: container_id or image.
 	Fields      map[string]string
 	RequestedBy *string // user ID, for a person's request
-	PolicyName  *string // policy name, for a scheduled one
+	PolicyName  *string // policy name, for one a policy's schedule started
+	Scheduled   bool    // a Docker update schedule started it
+}
+
+// UpdateContainer is the request to update one container.
+func UpdateContainer(hostID, apiID, containerID, name string) Request {
+	return Request{
+		HostID: hostID, APIID: apiID, Action: store.DockerActionUpdateContainer,
+		Target: containerID, TargetName: name, Fields: map[string]string{"container_id": containerID},
+	}
+}
+
+// Fail records an action that could not be started, so that it shows in the
+// run history. Nobody was there to see the error of a scheduled one.
+func Fail(ctx context.Context, docker *store.DockerStore, req Request, message string) error {
+	id, err := docker.CreateAction(ctx, req.HostID, req.Action, req.Target, req.TargetName, req.RequestedBy, req.PolicyName, req.Scheduled)
+	if err != nil {
+		return err
+	}
+	_, err = docker.ReportAction(ctx, id, req.HostID, store.DockerActionFailed, message, "")
+	return err
 }
 
 // Start records the action and sends it to the agent, returning its ID.
@@ -49,7 +69,7 @@ func Start(ctx context.Context, docker *store.DockerStore, agents Agents, req Re
 	if agents == nil || !agents.IsConnected(req.APIID) {
 		return "", ErrAgentOffline
 	}
-	id, err := docker.CreateAction(ctx, req.HostID, req.Action, req.Target, req.TargetName, req.RequestedBy, req.PolicyName)
+	id, err := docker.CreateAction(ctx, req.HostID, req.Action, req.Target, req.TargetName, req.RequestedBy, req.PolicyName, req.Scheduled)
 	if err != nil {
 		return "", err
 	}

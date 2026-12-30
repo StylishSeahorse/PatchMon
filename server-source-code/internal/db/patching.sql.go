@@ -1017,6 +1017,96 @@ func (q *Queries) ListPatchRuns(ctx context.Context, arg ListPatchRunsParams) ([
 	return items, nil
 }
 
+const listPatchRunsByIDs = `-- name: ListPatchRunsByIDs :many
+SELECT pr.id, pr.host_id, pr.job_id, pr.patch_type, pr.package_name, pr.package_names, pr.status, pr.shell_output, pr.error_message, pr.started_at, pr.completed_at, pr.scheduled_at, pr.triggered_by_user_id, pr.approved_by_user_id, pr.dry_run, pr.packages_affected, pr.policy_id, pr.policy_name, pr.policy_snapshot, pr.validation_run_id, pr.created_at, pr.updated_at, pr.reboot_required, pr.windows_include_updates, pr.windows_include_apps, h.friendly_name AS host_friendly_name, h.hostname AS host_hostname, h.os_type AS host_os_type, u.username AS triggered_by_username
+FROM patch_runs pr
+LEFT JOIN hosts h ON pr.host_id = h.id
+LEFT JOIN users u ON pr.triggered_by_user_id = u.id
+WHERE pr.id = ANY($1::text[])
+`
+
+type ListPatchRunsByIDsRow struct {
+	ID                    string           `json:"id"`
+	HostID                string           `json:"host_id"`
+	JobID                 string           `json:"job_id"`
+	PatchType             string           `json:"patch_type"`
+	PackageName           *string          `json:"package_name"`
+	PackageNames          []byte           `json:"package_names"`
+	Status                string           `json:"status"`
+	ShellOutput           string           `json:"shell_output"`
+	ErrorMessage          *string          `json:"error_message"`
+	StartedAt             pgtype.Timestamp `json:"started_at"`
+	CompletedAt           pgtype.Timestamp `json:"completed_at"`
+	ScheduledAt           pgtype.Timestamp `json:"scheduled_at"`
+	TriggeredByUserID     *string          `json:"triggered_by_user_id"`
+	ApprovedByUserID      *string          `json:"approved_by_user_id"`
+	DryRun                bool             `json:"dry_run"`
+	PackagesAffected      []byte           `json:"packages_affected"`
+	PolicyID              *string          `json:"policy_id"`
+	PolicyName            *string          `json:"policy_name"`
+	PolicySnapshot        []byte           `json:"policy_snapshot"`
+	ValidationRunID       *string          `json:"validation_run_id"`
+	CreatedAt             pgtype.Timestamp `json:"created_at"`
+	UpdatedAt             pgtype.Timestamp `json:"updated_at"`
+	RebootRequired        *bool            `json:"reboot_required"`
+	WindowsIncludeUpdates *bool            `json:"windows_include_updates"`
+	WindowsIncludeApps    *bool            `json:"windows_include_apps"`
+	HostFriendlyName      *string          `json:"host_friendly_name"`
+	HostHostname          *string          `json:"host_hostname"`
+	HostOsType            *string          `json:"host_os_type"`
+	TriggeredByUsername   *string          `json:"triggered_by_username"`
+}
+
+func (q *Queries) ListPatchRunsByIDs(ctx context.Context, dollar_1 []string) ([]ListPatchRunsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listPatchRunsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPatchRunsByIDsRow
+	for rows.Next() {
+		var i ListPatchRunsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.HostID,
+			&i.JobID,
+			&i.PatchType,
+			&i.PackageName,
+			&i.PackageNames,
+			&i.Status,
+			&i.ShellOutput,
+			&i.ErrorMessage,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.ScheduledAt,
+			&i.TriggeredByUserID,
+			&i.ApprovedByUserID,
+			&i.DryRun,
+			&i.PackagesAffected,
+			&i.PolicyID,
+			&i.PolicyName,
+			&i.PolicySnapshot,
+			&i.ValidationRunID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RebootRequired,
+			&i.WindowsIncludeUpdates,
+			&i.WindowsIncludeApps,
+			&i.HostFriendlyName,
+			&i.HostHostname,
+			&i.HostOsType,
+			&i.TriggeredByUsername,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPatchRunsByPackage = `-- name: ListPatchRunsByPackage :many
 SELECT pr.id, pr.host_id, pr.completed_at, h.friendly_name AS host_friendly_name, h.hostname AS host_hostname
 FROM patch_runs pr
@@ -2007,6 +2097,86 @@ func (q *Queries) ListRecentPatchRuns(ctx context.Context, arg ListRecentPatchRu
 			&i.HostOsType,
 			&i.TriggeredByUsername,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunHistory = `-- name: ListRunHistory :many
+WITH history AS (
+    SELECT 'patch'::text AS kind, pr.id, pr.status, pr.created_at,
+           COALESCE(pr.started_at, pr.created_at) AS started_key, COALESCE(pr.completed_at, pr.created_at) AS completed_key
+    FROM patch_runs pr
+    WHERE ($5::text = '' OR pr.host_id = $5)
+      AND (
+        $6::text = ''
+        OR ($6::text = 'active' AND pr.status IN ('queued', 'pending_validation', 'running'))
+        OR ($6::text <> 'active' AND pr.status = $6)
+      )
+      AND NOT $7::boolean
+    UNION ALL
+    SELECT 'docker'::text, da.id, da.status, da.created_at,
+           COALESCE(da.started_at, da.created_at), COALESCE(da.completed_at, da.created_at)
+    FROM docker_actions da
+    WHERE ($5::text = '' OR da.host_id = $5)
+      AND (
+        $6::text = ''
+        OR ($6::text = 'active' AND da.status IN ('queued', 'running'))
+        OR ($6::text <> 'active' AND da.status = $6)
+      )
+)
+SELECT kind, id FROM history
+ORDER BY
+    CASE WHEN $1::text = 'status' AND NOT $2::boolean THEN status END ASC,
+    CASE WHEN $1::text = 'status' AND $2::boolean THEN status END DESC,
+    CASE WHEN NOT $2::boolean THEN
+        CASE $1::text WHEN 'started_at' THEN started_key WHEN 'completed_at' THEN completed_key WHEN 'created_at' THEN created_at END END ASC,
+    CASE WHEN $2::boolean THEN
+        CASE $1::text WHEN 'started_at' THEN started_key WHEN 'completed_at' THEN completed_key WHEN 'created_at' THEN created_at END END DESC,
+    created_at DESC, id
+LIMIT $4 OFFSET $3
+`
+
+type ListRunHistoryParams struct {
+	SortBy     string `json:"sort_by"`
+	Descending bool   `json:"descending"`
+	OffsetArg  int32  `json:"offset_arg"`
+	LimitArg   int32  `json:"limit_arg"`
+	HostID     string `json:"host_id"`
+	Status     string `json:"status"`
+	DockerOnly bool   `json:"docker_only"`
+}
+
+type ListRunHistoryRow struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+// One page of patch runs and Docker actions together; docker_only leaves the
+// patch runs out.
+func (q *Queries) ListRunHistory(ctx context.Context, arg ListRunHistoryParams) ([]ListRunHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listRunHistory,
+		arg.SortBy,
+		arg.Descending,
+		arg.OffsetArg,
+		arg.LimitArg,
+		arg.HostID,
+		arg.Status,
+		arg.DockerOnly,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunHistoryRow
+	for rows.Next() {
+		var i ListRunHistoryRow
+		if err := rows.Scan(&i.Kind, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

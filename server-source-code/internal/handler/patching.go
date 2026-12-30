@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -497,6 +498,28 @@ func (h *PatchingHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to load patching dashboard"})
 		return
 	}
+	recentResp := patchRunsToResponse(recent)
+	if hostctx.HasModule(r.Context(), "docker") {
+		history, _, err := h.patchRuns.History(r.Context(), store.RunHistoryFilter{DockerOnly: true, SortBy: "created_at", Descending: true, Limit: dashboardRecentRuns})
+		var docker map[string]int
+		if err == nil {
+			docker, err = h.patchRuns.CountDockerActionsByStatus(r.Context())
+		}
+		if err != nil {
+			h.log.Error("patching: dashboard docker history error", "error", err)
+			JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to load patching dashboard"})
+			return
+		}
+		for status, n := range docker {
+			byStatus[status] += n
+			total += int64(n)
+		}
+		recentResp = append(recentResp, runHistoryToResponse(history)...)
+		slices.SortStableFunc(recentResp, func(a, b map[string]interface{}) int {
+			return strings.Compare(b["created_at"].(string), a["created_at"].(string))
+		})
+		recentResp = recentResp[:min(len(recentResp), dashboardRecentRuns)]
+	}
 	statusCounts := map[string]int{
 		"scheduled": 0, "queued": 0, "running": 0, "completed": 0, "failed": 0, "cancelled": 0,
 		"timed_out": 0, "agent_disconnected": 0,
@@ -519,7 +542,6 @@ func (h *PatchingHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		"pending_approval":   statusCounts["pending_approval"],
 		"validated":          statusCounts["validated"],
 	}
-	recentResp := patchRunsToResponse(recent)
 	activeResp := patchRunsActiveToResponse(active)
 	h.attachPackageIDs(r.Context(), append(append([]map[string]interface{}{}, recentResp...), activeResp...))
 	JSON(w, http.StatusOK, map[string]interface{}{
@@ -609,7 +631,7 @@ func (h *PatchingHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	if hostID != "" && !isValidPatchUUID(hostID) {
 		hostID = ""
 	}
-	if patchType != "" && patchType != "patch_all" && patchType != "patch_package" && patchType != store.PatchTypeReleaseUpgrade {
+	if patchType != "" && patchType != "patch_all" && patchType != "patch_package" && patchType != store.PatchTypeReleaseUpgrade && patchType != runTypeDocker {
 		patchType = ""
 	}
 	// Validate sort params
@@ -621,7 +643,25 @@ func (h *PatchingHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 		sortDir = "desc"
 	}
 
-	runs, total, err := h.patchRuns.List(r.Context(), hostID, status, patchType, sortBy, sortDir, limit, offset)
+	// Docker actions join the list when asked for, so that callers who expect
+	// only patch runs keep getting them.
+	dockerOnly := patchType == runTypeDocker
+	withDocker := dockerOnly || (patchType == "" && r.URL.Query().Get("include_docker") == "true")
+	var runsResp []map[string]interface{}
+	var total int64
+	var err error
+	if withDocker && hostctx.HasModule(r.Context(), "docker") {
+		var history []store.RunHistoryEntry
+		history, total, err = h.patchRuns.History(r.Context(), store.RunHistoryFilter{
+			HostID: hostID, Status: status, DockerOnly: dockerOnly,
+			SortBy: sortBy, Descending: sortDir == "desc", Limit: limit, Offset: offset,
+		})
+		runsResp = runHistoryToResponse(history)
+	} else {
+		var runs []db.ListPatchRunsRow
+		runs, total, err = h.patchRuns.List(r.Context(), hostID, status, patchType, sortBy, sortDir, limit, offset)
+		runsResp = patchRunsListToResponse(runs)
+	}
 	if err != nil {
 		h.log.Error("patching: runs list error", "error", err)
 		JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to load patch runs"})
@@ -631,7 +671,6 @@ func (h *PatchingHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	if int(total)%limit > 0 {
 		pages++
 	}
-	runsResp := patchRunsListToResponse(runs)
 	h.attachPackageIDs(r.Context(), runsResp)
 	JSON(w, http.StatusOK, map[string]interface{}{
 		"runs": runsResp,
@@ -2003,6 +2042,46 @@ func patchRunsListToResponse(rows []db.ListPatchRunsRow) []map[string]interface{
 			m["packages_affected"] = pkgs
 		}
 		out[i] = m
+	}
+	return out
+}
+
+// runTypeDocker is the patch_type of a Docker action in the run history.
+const runTypeDocker = "docker"
+
+const dashboardRecentRuns = 10
+
+func runHistoryToResponse(entries []store.RunHistoryEntry) []map[string]interface{} {
+	out := make([]map[string]interface{}, len(entries))
+	for i, e := range entries {
+		if e.Patch != nil {
+			out[i] = patchRunsListToResponse([]db.ListPatchRunsRow{*e.Patch})[0]
+			continue
+		}
+		a := e.Docker
+		var errMsg *string
+		if a.Status == store.DockerActionFailed {
+			errMsg = a.Message
+		}
+		out[i] = map[string]interface{}{
+			"id":                    a.ID,
+			"host_id":               a.HostID,
+			"patch_type":            runTypeDocker,
+			"docker_action":         a.Action,
+			"target_name":           a.TargetName,
+			"status":                a.Status,
+			"message":               a.Message,
+			"shell_output":          a.Output,
+			"error_message":         errMsg,
+			"created_at":            pgTimeToISO(a.CreatedAt),
+			"started_at":            pgTimeToISO(a.StartedAt),
+			"completed_at":          pgTimeToISO(a.CompletedAt),
+			"triggered_by_username": a.RequestedByUsername,
+			"policy_name":           a.PolicyName,
+			"scheduled":             a.Scheduled,
+			"dry_run":               false,
+			"hosts":                 map[string]interface{}{"id": a.HostID, "friendly_name": a.HostName},
+		}
 	}
 	return out
 }

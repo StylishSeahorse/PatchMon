@@ -1,9 +1,24 @@
-import { Package } from "lucide-react";
+import { Container, Package } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { DOCKER_ACTION_LABELS } from "../utils/dockerActions";
 import { packageDetailPath } from "../utils/packageLinks";
+import { isDockerRun } from "../utils/patchRun";
 
 const COLLAPSE_THRESHOLD = 2;
+
+function DockerRunSummary({ run, className = "" }) {
+	const text = `${DOCKER_ACTION_LABELS[run.docker_action] || "Docker"}: ${run.target_name}`;
+	return (
+		<span
+			className={`flex items-center gap-1.5 text-sm text-secondary-900 dark:text-white min-w-0 max-w-full ${className}`}
+			title={text}
+		>
+			<Container className="h-4 w-4 text-secondary-400 dark:text-secondary-500 shrink-0" />
+			<span className="truncate">{text}</span>
+		</span>
+	);
+}
 
 function PackageName({ name, packageIds, className = "", onClick }) {
 	const to = packageDetailPath(name, packageIds);
@@ -82,6 +97,9 @@ export function PackageNameList({
  * - patch_package (N>1)  → "<first> +N more" (full list in tooltip)
  */
 export function CompactPackageSummary({ run, className = "" }) {
+	if (isDockerRun(run)) {
+		return <DockerRunSummary run={run} className={className} />;
+	}
 	if (run.patch_type === "release_upgrade") {
 		return (
 			<span
@@ -151,6 +169,9 @@ export function CompactPackageSummary({ run, className = "" }) {
  * expandable dependencies. Uses "first + N more" when many packages.
  */
 export function PackageListDisplay({ run }) {
+	if (isDockerRun(run)) {
+		return <DockerRunSummary run={run} className={className} />;
+	}
 	if (run.patch_type === "release_upgrade") {
 		return `Release upgrade to Debian ${run.package_name}`;
 	}

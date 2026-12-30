@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	cerrdefs "github.com/containerd/errdefs"
 	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
@@ -65,7 +66,7 @@ func (f *fakeDocker) ContainerInspect(_ context.Context, id string, _ client.Con
 func (f *fakeDocker) ImageInspect(_ context.Context, id string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	img, ok := f.images[id]
 	if !ok {
-		return client.ImageInspectResult{}, errors.New("no such image")
+		return client.ImageInspectResult{}, cerrdefs.ErrNotFound
 	}
 	return client.ImageInspectResult{InspectResponse: img}, nil
 }
@@ -119,7 +120,8 @@ func (f *fakeDocker) ContainerRemove(_ context.Context, id string, _ client.Cont
 func imageWith(id string, cfg ocispec.ImageConfig) image.InspectResponse {
 	return image.InspectResponse{
 		ID: id, Os: "linux", Architecture: "arm64", Variant: "v8",
-		Config: &dockerspec.DockerOCIImageConfig{ImageConfig: cfg},
+		RepoDigests: []string{"nginx@" + id}, // set on every pulled image
+		Config:      &dockerspec.DockerOCIImageConfig{ImageConfig: cfg},
 	}
 }
 
@@ -311,6 +313,125 @@ func TestUpdateContainerRollsBackWhenCreateFails(t *testing.T) {
 	tail := f.calls[len(f.calls)-2:]
 	if want := []string{"rename aaaaaaaaaaaa web", "start aaaaaaaaaaaa"}; !slices.Equal(tail, want) {
 		t.Fatalf("calls = %q, want to end with %q", f.calls, want)
+	}
+}
+
+// builtLocally turns the fixture's images into builds made on this host, with
+// the tag pointing at tagged.
+func (f *fakeDocker) builtLocally(ref, tagged string) {
+	for id, img := range f.images {
+		img.Identity = &image.Identity{Build: []image.BuildIdentity{{Ref: "b1"}}}
+		f.images[id] = img
+	}
+	f.container.Config.Image = ref
+	f.images[ref] = f.images[tagged]
+	f.pulledTo = ""
+}
+
+func pulls(calls []string) bool {
+	return slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "pull ") })
+}
+
+func TestUpdateContainerMovesToRebuiltLocalImageWithoutPulling(t *testing.T) {
+	f := newFake(true)
+	f.builtLocally("acd-wallboard:latest", newImageID)
+	u, _ := newTestUpdater(f)
+	res, err := u.UpdateContainer(context.Background(), oldContainerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Recreated || !res.LocalBuild {
+		t.Fatalf("result = %+v, want recreated on the local build", res)
+	}
+	if pulls(f.calls) {
+		t.Errorf("pulled a locally built image: %q", f.calls)
+	}
+}
+
+// The containerd image store drops the old image when its tag moves on.
+func TestUpdateContainerWhenOldImageIsGone(t *testing.T) {
+	f := newFake(true)
+	f.images["nginx:1.27"] = f.images[newImageID]
+	delete(f.images, oldImageID)
+	u, log := newTestUpdater(f)
+	res, err := u.UpdateContainer(context.Background(), oldContainerID)
+	if err != nil || !res.Recreated {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	if !slices.Equal(f.created.Config.Cmd, f.container.Config.Cmd) {
+		t.Errorf("command dropped without the old image to compare with: %q", f.created.Config.Cmd)
+	}
+	if !strings.Contains(strings.Join(*log, "\n"), "no longer on this host") {
+		t.Errorf("log does not say so: %q", *log)
+	}
+}
+
+func TestEnvFromImage(t *testing.T) {
+	for name, c := range map[string]struct{ env, image, want []string }{
+		"the image's part is recognised":  {[]string{"MODE=prod", "PATH=/bin", "VERSION=1", "GONE=x"}, []string{"PATH=/bin", "VERSION=2"}, []string{"PATH=/bin", "VERSION=1", "GONE=x"}},
+		"an override stays the user's":    {[]string{"VERSION=mine", "PATH=/bin"}, []string{"PATH=/bin", "VERSION=2"}, []string{"PATH=/bin"}},
+		"another PATH keeps everything":   {[]string{"PATH=/custom", "MODE=prod"}, []string{"PATH=/bin"}, nil},
+		"an image without PATH says none": {[]string{"A=1"}, []string{"A=1"}, nil},
+	} {
+		if got := envFromImage(c.env, c.image); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestUpdateContainerLeavesCurrentLocalBuildAlone(t *testing.T) {
+	f := newFake(true)
+	f.builtLocally("localhost/quote-reader:prod", oldImageID)
+	u, _ := newTestUpdater(f)
+	res, err := u.UpdateContainer(context.Background(), oldContainerID)
+	if err != nil || res.Recreated || !res.LocalBuild {
+		t.Fatalf("res = %+v, err = %v, want untouched local build", res, err)
+	}
+	if len(f.calls) != 1 {
+		t.Errorf("calls = %q, want only the inspect", f.calls)
+	}
+}
+
+// Older Docker versions do not record that an image was built here. A
+// localhost/ name that no registry on the host serves says the same.
+func TestUpdateContainerLocalhostNameWithoutRegistry(t *testing.T) {
+	for name, c := range map[string]struct {
+		err       error
+		wantPull  bool
+		wantLocal bool
+	}{
+		"a web app answers": {registry.ErrNotRegistry, false, true},
+		"nothing answers":   {registry.ErrUnreachable, false, true},
+		"a real registry":   {nil, true, false},
+	} {
+		f := newFake(true)
+		f.container.Config.Image = "localhost/quote-reader:prod"
+		f.images["localhost/quote-reader:prod"] = f.images[oldImageID]
+		u, _ := newTestUpdater(f)
+		u.resolver = resolverFunc(func(registry.Ref) (string, error) { return "sha256:x", c.err })
+		res, err := u.UpdateContainer(context.Background(), oldContainerID)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if pulls(f.calls) != c.wantPull || res.LocalBuild != c.wantLocal {
+			t.Errorf("%s: pulled = %v, local = %v, want %v, %v", name, pulls(f.calls), res.LocalBuild, c.wantPull, c.wantLocal)
+		}
+	}
+}
+
+type resolverFunc func(registry.Ref) (string, error)
+
+func (f resolverFunc) ManifestDigest(_ context.Context, ref registry.Ref) (string, error) {
+	return f(ref)
+}
+
+func TestPullImageRefusesLocalBuild(t *testing.T) {
+	f := newFake(true)
+	f.builtLocally("acd-wallboard:latest", oldImageID)
+	u, _ := newTestUpdater(f)
+	_, err := u.PullImage(context.Background(), "acd-wallboard:latest")
+	if !errors.Is(err, ErrNotUpdatable) || pulls(f.calls) {
+		t.Fatalf("err = %v, calls = %q, want a refusal without a pull", err, f.calls)
 	}
 }
 

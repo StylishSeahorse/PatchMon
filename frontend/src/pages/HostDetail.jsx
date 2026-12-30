@@ -46,6 +46,7 @@ import React, {
 	useState,
 } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import HostContainersTable from "../components/docker/HostContainersTable";
 import UpdateStatusBadge from "../components/docker/UpdateStatusBadge";
 import HostStatusPills from "../components/HostStatusPills";
 import {
@@ -90,6 +91,7 @@ import {
 } from "../utils/hostPlatform";
 import { OSIcon } from "../utils/osIcons.jsx";
 import { patchingAPI } from "../utils/patchingApi";
+import { isDockerRun } from "../utils/patchRun";
 import { invalidateHostScope } from "../utils/queryScopes";
 import { getRemoteAccessTabs } from "../utils/remoteAccessTabs";
 import AgentActivityTab from "./hostdetail/AgentActivityTab";
@@ -899,6 +901,7 @@ const HostDetail = () => {
 				...(patchingRunsStatusFilter
 					? { status: patchingRunsStatusFilter }
 					: {}),
+				include_docker: true,
 				limit: patchingRunsPageSize,
 				offset: (patchingRunsPage - 1) * patchingRunsPageSize,
 				sort_by: patchingRunsSortField,
@@ -4360,121 +4363,10 @@ const HostDetail = () => {
 
 										{/* Containers Sub-tab */}
 										{dockerSubTab === "containers" && (
-											<div className="space-y-2">
-												{dockerData.containers?.length === 0 ? (
-													<p className="text-secondary-500 dark:text-white text-center py-4">
-														No containers found
-													</p>
-												) : (
-													<div className="overflow-x-auto">
-														<table className="w-full text-sm">
-															<thead>
-																<tr className="text-left text-xs text-secondary-500 dark:text-white border-b border-secondary-200 dark:border-secondary-600">
-																	<th className="pb-2 font-medium">Status</th>
-																	<th className="pb-2 font-medium">Name</th>
-																	<th className="pb-2 font-medium">Image</th>
-																	<th className="pb-2 font-medium">Ports</th>
-																	<th className="pb-2 font-medium">Updates</th>
-																	<th className="pb-2 font-medium text-right">
-																		Uptime
-																	</th>
-																</tr>
-															</thead>
-															<tbody className="divide-y divide-secondary-100 dark:divide-secondary-700">
-																{dockerData.containers?.map((container) => (
-																	<tr
-																		key={container.id}
-																		className="hover:bg-secondary-50 dark:hover:bg-secondary-700/50"
-																	>
-																		<td className="py-2">
-																			<span
-																				className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium ${
-																					container.state === "running"
-																						? "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400"
-																						: container.state === "exited"
-																							? "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400"
-																							: "bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400"
-																				}`}
-																			>
-																				<span
-																					className={`w-1.5 h-1.5 rounded-full ${
-																						container.state === "running"
-																							? "bg-green-500"
-																							: container.state === "exited"
-																								? "bg-red-500"
-																								: "bg-yellow-500"
-																					}`}
-																				/>
-																				{container.state}
-																			</span>
-																		</td>
-																		<td className="py-2 font-medium">
-																			<Link
-																				to={`/docker/containers/${container.id}`}
-																				className="text-primary-600 dark:text-primary-400 hover:text-primary-900 dark:hover:text-primary-300"
-																			>
-																				{container.name}
-																			</Link>
-																		</td>
-																		<td
-																			className="py-2 font-mono text-xs text-secondary-600 dark:text-white max-w-[200px] truncate"
-																			title={container.image}
-																		>
-																			{container.image}
-																		</td>
-																		<td className="py-2 text-xs text-secondary-500 dark:text-white">
-																			{container.ports &&
-																			Object.keys(container.ports).length >
-																				0 ? (
-																				<div className="flex flex-wrap gap-1">
-																					{Object.entries(container.ports)
-																						.slice(0, 3)
-																						.map(([portKey, portValue]) => {
-																							// portKey is like "80/tcp" (private port), portValue is like "0.0.0.0:8080" (public binding)
-																							// Format: "0.0.0.0:8080->80/tcp" or just "80/tcp" if no public port
-																							const portStr = portValue
-																								? `${portValue}->${portKey}`
-																								: portKey;
-																							return (
-																								<span
-																									key={portKey}
-																									className="px-1.5 py-0.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded text-xs font-mono"
-																									title={portStr}
-																								>
-																									{portStr}
-																								</span>
-																							);
-																						})}
-																					{Object.keys(container.ports).length >
-																						3 && (
-																						<span className="text-secondary-400">
-																							+
-																							{Object.keys(container.ports)
-																								.length - 3}
-																						</span>
-																					)}
-																				</div>
-																			) : (
-																				<span className="text-secondary-400">
-																					-
-																				</span>
-																			)}
-																		</td>
-																		<td className="py-2">
-																			<UpdateStatusBadge
-																				status={container.update_status}
-																			/>
-																		</td>
-																		<td className="py-2 text-xs text-secondary-500 dark:text-white text-right">
-																			{container.status || "-"}
-																		</td>
-																	</tr>
-																))}
-															</tbody>
-														</table>
-													</div>
-												)}
-											</div>
+											<HostContainersTable
+												hostId={hostId}
+												containers={dockerData.containers || []}
+											/>
 										)}
 
 										{/* Images Sub-tab */}
@@ -4703,7 +4595,7 @@ const HostDetail = () => {
 									<div className="text-center py-8">
 										<Package className="h-12 w-12 text-secondary-400 mx-auto mb-4" />
 										<p className="text-secondary-500 dark:text-white">
-											No patch runs for this host yet
+											No runs for this host yet
 										</p>
 									</div>
 								)}
@@ -4834,7 +4726,15 @@ const HostDetail = () => {
 																		colSpan={5}
 																		className="px-4 py-0 bg-secondary-50 dark:bg-secondary-900"
 																	>
-																		<PatchingRunOutput runId={run.id} />
+																		{isDockerRun(run) ? (
+																			<pre className="my-3 max-h-96 overflow-auto rounded bg-secondary-900 text-secondary-100 text-xs p-3 whitespace-pre-wrap">
+																				{[run.message, run.shell_output]
+																					.filter(Boolean)
+																					.join("\n\n") || "No output yet."}
+																			</pre>
+																		) : (
+																			<PatchingRunOutput runId={run.id} />
+																		)}
 																	</td>
 																</tr>
 															)}

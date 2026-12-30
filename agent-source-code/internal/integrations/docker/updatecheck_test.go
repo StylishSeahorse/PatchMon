@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,7 +73,7 @@ func TestImageChecksStatuses(t *testing.T) {
 	pinned := make(pinnedRefs)
 	pinned.add(parseImageRef("busybox@sha256:" + hexA))
 	pinned.add(parseImageRef("redis@sha256:" + hexA))
-	got := runImageChecks(context.Background(), planImageChecks(images, pinned), res)
+	got := runImageChecks(context.Background(), planImageChecks(images, pinned, nil), res)
 	want := []struct{ repo, tag, status, reason, remote, registry string }{
 		{"nginx", "1.25.0", models.ImageCheckUpToDate, "", "sha256:" + hexB, registry.DockerHubHost},
 		{"nginx", "old", models.ImageCheckUpdateAvailable, "", "sha256:" + hexA, registry.DockerHubHost},
@@ -115,7 +116,7 @@ func TestPinnedContainersAlwaysGetAResult(t *testing.T) {
 		{Host: registry.DockerHubHost, Repository: "library/nginx", Tag: "latest"}: {digest: "sha256:" + hexC},
 		{Host: registry.DockerHubHost, Repository: "library/alpine", Tag: "3.18"}:  {digest: "sha256:" + hexA},
 	})
-	got := runImageChecks(context.Background(), planImageChecks(images, pinned), res)
+	got := runImageChecks(context.Background(), planImageChecks(images, pinned, nil), res)
 
 	byKey := make(map[string]models.DockerImageCheckResult)
 	for _, r := range got {
@@ -164,7 +165,7 @@ func TestImageChecksDedupeConcurrencyAndRateLimit(t *testing.T) {
 	answers[registry.Ref{Host: "r2.example.com", Repository: "app", Tag: "a"}] = remoteOutcome{err: registry.ErrRateLimited}
 
 	res := newFakeResolver(answers)
-	got := runImageChecks(context.Background(), planImageChecks(images, nil), res)
+	got := runImageChecks(context.Background(), planImageChecks(images, nil, nil), res)
 
 	if n := res.calls[registry.Ref{Host: "r1.example.com", Repository: "app", Tag: "a"}]; n != 1 {
 		t.Errorf("duplicate ref resolved %d times", n)
@@ -378,5 +379,29 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met in time")
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestLocallyBuiltImagesAreNotUpdates(t *testing.T) {
+	const id = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	img := func(id, name string) image.Summary {
+		repo, _, _ := strings.Cut(name, ":")
+		return image.Summary{ID: id, RepoTags: []string{name}, RepoDigests: []string{repo + "@" + id}}
+	}
+	other := strings.Replace(id, "aaaa", "bbbb", 1)
+	images := []image.Summary{img(id, "acd-wallboard:latest"), img(other, "localhost/quote-reader:prod")}
+	asked := map[string]bool{}
+	res := resolverFunc(func(ref registry.Ref) (string, error) {
+		asked[ref.Host] = true
+		return "", registry.ErrNotRegistry
+	})
+	got := runImageChecks(context.Background(), planImageChecks(images, nil, map[string]bool{id: true}), res)
+	for _, r := range got {
+		if r.Status != models.ImageCheckLocalBuild || r.Reason != "" || r.Registry != "" {
+			t.Errorf("%s = %+v, want a plain local build", r.Repository, r)
+		}
+	}
+	if asked[registry.DockerHubHost] {
+		t.Error("asked Docker Hub about an image built on this host")
 	}
 }

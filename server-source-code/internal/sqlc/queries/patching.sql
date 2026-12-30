@@ -443,3 +443,46 @@ RETURNING id, host_id, (SELECT COALESCE(NULLIF(h.friendly_name, ''), h.hostname,
 UPDATE patch_runs
 SET status = 'agent_disconnected', error_message = $1, completed_at = NOW(), updated_at = NOW()
 WHERE host_id = $2 AND status = 'running';
+
+-- name: ListRunHistory :many
+-- One page of patch runs and Docker actions together; docker_only leaves the
+-- patch runs out.
+WITH history AS (
+    SELECT 'patch'::text AS kind, pr.id, pr.status, pr.created_at,
+           COALESCE(pr.started_at, pr.created_at) AS started_key, COALESCE(pr.completed_at, pr.created_at) AS completed_key
+    FROM patch_runs pr
+    WHERE (sqlc.arg('host_id')::text = '' OR pr.host_id = sqlc.arg('host_id'))
+      AND (
+        sqlc.arg('status')::text = ''
+        OR (sqlc.arg('status')::text = 'active' AND pr.status IN ('queued', 'pending_validation', 'running'))
+        OR (sqlc.arg('status')::text <> 'active' AND pr.status = sqlc.arg('status'))
+      )
+      AND NOT sqlc.arg('docker_only')::boolean
+    UNION ALL
+    SELECT 'docker'::text, da.id, da.status, da.created_at,
+           COALESCE(da.started_at, da.created_at), COALESCE(da.completed_at, da.created_at)
+    FROM docker_actions da
+    WHERE (sqlc.arg('host_id')::text = '' OR da.host_id = sqlc.arg('host_id'))
+      AND (
+        sqlc.arg('status')::text = ''
+        OR (sqlc.arg('status')::text = 'active' AND da.status IN ('queued', 'running'))
+        OR (sqlc.arg('status')::text <> 'active' AND da.status = sqlc.arg('status'))
+      )
+)
+SELECT kind, id FROM history
+ORDER BY
+    CASE WHEN sqlc.arg('sort_by')::text = 'status' AND NOT sqlc.arg('descending')::boolean THEN status END ASC,
+    CASE WHEN sqlc.arg('sort_by')::text = 'status' AND sqlc.arg('descending')::boolean THEN status END DESC,
+    CASE WHEN NOT sqlc.arg('descending')::boolean THEN
+        CASE sqlc.arg('sort_by')::text WHEN 'started_at' THEN started_key WHEN 'completed_at' THEN completed_key WHEN 'created_at' THEN created_at END END ASC,
+    CASE WHEN sqlc.arg('descending')::boolean THEN
+        CASE sqlc.arg('sort_by')::text WHEN 'started_at' THEN started_key WHEN 'completed_at' THEN completed_key WHEN 'created_at' THEN created_at END END DESC,
+    created_at DESC, id
+LIMIT sqlc.arg('limit_arg') OFFSET sqlc.arg('offset_arg');
+
+-- name: ListPatchRunsByIDs :many
+SELECT pr.*, h.friendly_name AS host_friendly_name, h.hostname AS host_hostname, h.os_type AS host_os_type, u.username AS triggered_by_username
+FROM patch_runs pr
+LEFT JOIN hosts h ON pr.host_id = h.id
+LEFT JOIN users u ON pr.triggered_by_user_id = u.id
+WHERE pr.id = ANY($1::text[]);

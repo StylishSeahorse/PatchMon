@@ -250,6 +250,11 @@ export const dockerAPI = {
 		}),
 	listActions: (params) => api.get("/docker/actions", { params }),
 	getAction: (id) => api.get(`/docker/actions/${encodeURIComponent(id)}`),
+	listUpdateSchedules: (params) =>
+		api.get("/docker/update-schedules", { params }),
+	createUpdateSchedule: (data) => api.post("/docker/update-schedules", data),
+	deleteUpdateSchedule: (id) =>
+		api.delete(`/docker/update-schedules/${encodeURIComponent(id)}`),
 };
 
 // Host Groups API

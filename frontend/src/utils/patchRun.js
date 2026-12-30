@@ -3,6 +3,13 @@
 // merely that it is larger: requesting ["foo","bar"] and resolving to
 // ["foo","baz"] is the same size but still installs "baz".
 
+// Docker container updates and image pulls share the run history with patch
+// runs, but have their own page and cannot be deleted or approved.
+export const isDockerRun = (run) => run?.patch_type === "docker";
+
+export const runPath = (run) =>
+	isDockerRun(run) ? `/docker/actions/${run.id}` : `/patching/runs/${run.id}`;
+
 // `package_name` is the legacy single-package form.
 export const requestedPackageNames = (run) => {
 	if (Array.isArray(run?.package_names) && run.package_names.length > 0) {

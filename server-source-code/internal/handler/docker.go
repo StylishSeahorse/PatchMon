@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/PatchMon/PatchMon/server-source-code/internal/agentregistry"
+	"github.com/PatchMon/PatchMon/server-source-code/internal/config"
 	hostctx "github.com/PatchMon/PatchMon/server-source-code/internal/context"
 	"github.com/PatchMon/PatchMon/server-source-code/internal/store"
 	"github.com/go-chi/chi/v5"
@@ -19,11 +20,13 @@ type DockerHandler struct {
 	docker   *store.DockerStore
 	hosts    *store.HostsStore
 	registry *agentregistry.Registry
+	settings *store.SettingsStore
+	cfg      *config.Config
 }
 
 // NewDockerHandler creates a new Docker handler.
-func NewDockerHandler(docker *store.DockerStore, hosts *store.HostsStore, registry *agentregistry.Registry) *DockerHandler {
-	return &DockerHandler{docker: docker, hosts: hosts, registry: registry}
+func NewDockerHandler(docker *store.DockerStore, hosts *store.HostsStore, registry *agentregistry.Registry, settings *store.SettingsStore, cfg *config.Config) *DockerHandler {
+	return &DockerHandler{docker: docker, hosts: hosts, registry: registry, settings: settings, cfg: cfg}
 }
 
 var imageUpdateStatusFilters = map[string]bool{

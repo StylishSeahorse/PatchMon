@@ -1,6 +1,7 @@
 import { formatDistanceToNow } from "date-fns";
 import { ChevronRight, History } from "lucide-react";
 import { Link } from "react-router-dom";
+import { runPath } from "../../../utils/patchRun";
 import { PatchRunStatusBadge } from "../../PatchRunStatusBadge";
 
 const DISPLAY_LIMIT = 5;
@@ -19,7 +20,7 @@ const PatchingRecentRuns = ({ data }) => {
 			{recent_runs.length === 0 ? (
 				<div className="flex flex-col items-center justify-center py-6 text-secondary-400 dark:text-white flex-1">
 					<History className="h-8 w-8 mb-2" />
-					<p className="text-sm">No patch runs yet</p>
+					<p className="text-sm">No runs yet</p>
 				</div>
 			) : (
 				<div className="flex flex-col flex-1 min-h-0">
@@ -46,7 +47,7 @@ const PatchingRecentRuns = ({ data }) => {
 									>
 										<td className="px-3 py-1.5 whitespace-nowrap">
 											<Link
-												to={`/patching/runs/${run.id}`}
+												to={runPath(run)}
 												className="font-medium text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-300 hover:underline truncate max-w-[8rem] block"
 											>
 												{run.hosts?.friendly_name ||

@@ -14,7 +14,6 @@ import (
 	"github.com/PatchMon/PatchMon/server-source-code/internal/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const (
@@ -134,7 +133,7 @@ func (h *DockerHandler) startAction(w http.ResponseWriter, r *http.Request, host
 		JSON(w, http.StatusAccepted, map[string]interface{}{"id": id, "status": store.DockerActionQueued})
 		return
 	}
-	JSON(w, http.StatusAccepted, dockerActionJSON(a.ID, a.HostID, dockerHostName(host), a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, nil, a.PolicyName))
+	JSON(w, http.StatusAccepted, dockerActionJSON(a))
 }
 
 func dockerHostName(h *models.Host) string {
@@ -163,8 +162,8 @@ func (h *DockerHandler) ListActions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]map[string]interface{}, len(rows))
-	for i, a := range rows {
-		out[i] = dockerActionJSON(a.ID, a.HostID, a.HostName, a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, a.RequestedByUsername, a.PolicyName)
+	for i := range rows {
+		out[i] = dockerActionJSON(&rows[i])
 	}
 	JSON(w, http.StatusOK, map[string]interface{}{"actions": out})
 }
@@ -185,7 +184,7 @@ func (h *DockerHandler) GetAction(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusNotFound, "Docker action not found")
 		return
 	}
-	JSON(w, http.StatusOK, dockerActionJSON(a.ID, a.HostID, "", a.Action, a.Target, a.TargetName, a.Status, a.Message, a.Output, a.CreatedAt, a.StartedAt, a.CompletedAt, nil, a.PolicyName))
+	JSON(w, http.StatusOK, dockerActionJSON(a))
 }
 
 // ReceiveActionStatus handles POST /docker/actions/:id/status from an agent.
@@ -237,21 +236,22 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
-func dockerActionJSON(id, hostID, hostName, action, target, targetName, status string, message *string, output string, created, started, completed pgtype.Timestamp, requestedBy, policyName *string) map[string]interface{} {
+func dockerActionJSON(a *db.ListDockerActionsRow) map[string]interface{} {
 	return map[string]interface{}{
-		"id":           id,
-		"host_id":      hostID,
-		"host_name":    hostName,
-		"action":       action,
-		"target":       target,
-		"target_name":  targetName,
-		"status":       status,
-		"message":      message,
-		"output":       output,
-		"created_at":   pgTimeToISO(created),
-		"started_at":   pgTimeToISOPtr(started),
-		"completed_at": pgTimeToISOPtr(completed),
-		"requested_by": requestedBy,
-		"policy_name":  policyName,
+		"id":           a.ID,
+		"host_id":      a.HostID,
+		"host_name":    a.HostName,
+		"action":       a.Action,
+		"target":       a.Target,
+		"target_name":  a.TargetName,
+		"status":       a.Status,
+		"message":      a.Message,
+		"output":       a.Output,
+		"created_at":   pgTimeToISO(a.CreatedAt),
+		"started_at":   pgTimeToISOPtr(a.StartedAt),
+		"completed_at": pgTimeToISOPtr(a.CompletedAt),
+		"requested_by": a.RequestedByUsername,
+		"policy_name":  a.PolicyName,
+		"scheduled":    a.Scheduled,
 	}
 }

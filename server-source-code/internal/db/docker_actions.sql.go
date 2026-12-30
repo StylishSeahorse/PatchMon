@@ -11,9 +11,60 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countDockerActions = `-- name: CountDockerActions :one
+SELECT COUNT(*) FROM docker_actions
+WHERE ($1::text = '' OR host_id = $1)
+  AND (
+    $2::text = ''
+    OR ($2::text = 'active' AND status IN ('queued', 'running'))
+    OR ($2::text <> 'active' AND status = $2)
+  )
+`
+
+type CountDockerActionsParams struct {
+	HostID string `json:"host_id"`
+	Status string `json:"status"`
+}
+
+func (q *Queries) CountDockerActions(ctx context.Context, arg CountDockerActionsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countDockerActions, arg.HostID, arg.Status)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDockerActionsByStatus = `-- name: CountDockerActionsByStatus :many
+SELECT status, COUNT(*)::int AS count FROM docker_actions GROUP BY status
+`
+
+type CountDockerActionsByStatusRow struct {
+	Status string `json:"status"`
+	Count  int32  `json:"count"`
+}
+
+func (q *Queries) CountDockerActionsByStatus(ctx context.Context) ([]CountDockerActionsByStatusRow, error) {
+	rows, err := q.db.Query(ctx, countDockerActionsByStatus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountDockerActionsByStatusRow
+	for rows.Next() {
+		var i CountDockerActionsByStatusRow
+		if err := rows.Scan(&i.Status, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createDockerAction = `-- name: CreateDockerAction :exec
-INSERT INTO docker_actions (id, host_id, action, target, target_name, status, requested_by_user_id, policy_name, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7, NOW(), NOW())
+INSERT INTO docker_actions (id, host_id, action, target, target_name, status, requested_by_user_id, policy_name, scheduled, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7, $8, NOW(), NOW())
 `
 
 type CreateDockerActionParams struct {
@@ -24,6 +75,7 @@ type CreateDockerActionParams struct {
 	TargetName        string  `json:"target_name"`
 	RequestedByUserID *string `json:"requested_by_user_id"`
 	PolicyName        *string `json:"policy_name"`
+	Scheduled         bool    `json:"scheduled"`
 }
 
 func (q *Queries) CreateDockerAction(ctx context.Context, arg CreateDockerActionParams) error {
@@ -35,6 +87,7 @@ func (q *Queries) CreateDockerAction(ctx context.Context, arg CreateDockerAction
 		arg.TargetName,
 		arg.RequestedByUserID,
 		arg.PolicyName,
+		arg.Scheduled,
 	)
 	return err
 }
@@ -90,50 +143,26 @@ func (q *Queries) FinishDockerAction(ctx context.Context, arg FinishDockerAction
 	return result.RowsAffected(), nil
 }
 
-const getDockerActionByID = `-- name: GetDockerActionByID :one
-SELECT id, host_id, action, target, target_name, status, message, output, requested_by_user_id, created_at, started_at, completed_at, updated_at, policy_name FROM docker_actions WHERE id = $1
-`
-
-func (q *Queries) GetDockerActionByID(ctx context.Context, id string) (DockerAction, error) {
-	row := q.db.QueryRow(ctx, getDockerActionByID, id)
-	var i DockerAction
-	err := row.Scan(
-		&i.ID,
-		&i.HostID,
-		&i.Action,
-		&i.Target,
-		&i.TargetName,
-		&i.Status,
-		&i.Message,
-		&i.Output,
-		&i.RequestedByUserID,
-		&i.CreatedAt,
-		&i.StartedAt,
-		&i.CompletedAt,
-		&i.UpdatedAt,
-		&i.PolicyName,
-	)
-	return i, err
-}
-
 const listDockerActions = `-- name: ListDockerActions :many
 SELECT da.id, da.host_id, da.action, da.target, da.target_name, da.status, da.message, da.output,
-       da.created_at, da.started_at, da.completed_at, da.policy_name,
+       da.created_at, da.started_at, da.completed_at, da.policy_name, da.scheduled,
        COALESCE(NULLIF(h.friendly_name, ''), h.hostname, '')::text AS host_name,
        u.username AS requested_by_username
 FROM docker_actions da
 JOIN hosts h ON h.id = da.host_id
 LEFT JOIN users u ON u.id = da.requested_by_user_id
 WHERE ($1::text IS NULL OR da.host_id = $1)
-  AND ($2::boolean IS NOT TRUE OR da.status IN ('queued', 'running'))
+  AND ($2::text[] IS NULL OR da.id = ANY($2::text[]))
+  AND ($3::boolean IS NOT TRUE OR da.status IN ('queued', 'running'))
 ORDER BY da.created_at DESC
-LIMIT $3
+LIMIT $4
 `
 
 type ListDockerActionsParams struct {
-	HostID     *string `json:"host_id"`
-	ActiveOnly *bool   `json:"active_only"`
-	RowLimit   int32   `json:"row_limit"`
+	HostID     *string  `json:"host_id"`
+	Ids        []string `json:"ids"`
+	ActiveOnly *bool    `json:"active_only"`
+	RowLimit   int32    `json:"row_limit"`
 }
 
 type ListDockerActionsRow struct {
@@ -149,12 +178,18 @@ type ListDockerActionsRow struct {
 	StartedAt           pgtype.Timestamp `json:"started_at"`
 	CompletedAt         pgtype.Timestamp `json:"completed_at"`
 	PolicyName          *string          `json:"policy_name"`
+	Scheduled           bool             `json:"scheduled"`
 	HostName            string           `json:"host_name"`
 	RequestedByUsername *string          `json:"requested_by_username"`
 }
 
 func (q *Queries) ListDockerActions(ctx context.Context, arg ListDockerActionsParams) ([]ListDockerActionsRow, error) {
-	rows, err := q.db.Query(ctx, listDockerActions, arg.HostID, arg.ActiveOnly, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listDockerActions,
+		arg.HostID,
+		arg.Ids,
+		arg.ActiveOnly,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +210,7 @@ func (q *Queries) ListDockerActions(ctx context.Context, arg ListDockerActionsPa
 			&i.StartedAt,
 			&i.CompletedAt,
 			&i.PolicyName,
+			&i.Scheduled,
 			&i.HostName,
 			&i.RequestedByUsername,
 		); err != nil {

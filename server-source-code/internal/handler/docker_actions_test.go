@@ -63,7 +63,7 @@ func newDockerActionHarness(t *testing.T) *dockerActionHarness {
 	d := pgtest.Open(t)
 	provider := &hostctx.DBResolver{Default: d}
 	registry := agentregistry.New()
-	h := NewDockerHandler(store.NewDockerStore(provider), store.NewHostsStore(provider), registry)
+	h := NewDockerHandler(store.NewDockerStore(provider), store.NewHostsStore(provider), registry, store.NewSettingsStore(provider), nil)
 	r := chi.NewRouter()
 	r.Post("/docker/containers/{id}/update", h.UpdateContainer)
 	r.Post("/docker/images/{id}/pull", h.PullImage)

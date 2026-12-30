@@ -47,6 +47,7 @@ const ComplianceRuleDetail = lazy(
 const DockerContainerDetail = lazy(
 	() => import("./pages/docker/ContainerDetail"),
 );
+const DockerActionDetail = lazy(() => import("./pages/docker/ActionDetail"));
 const DockerImageDetail = lazy(() => import("./pages/docker/ImageDetail"));
 const DockerHostDetail = lazy(() => import("./pages/docker/HostDetail"));
 const DockerVolumeDetail = lazy(() => import("./pages/docker/VolumeDetail"));
@@ -282,6 +283,16 @@ function AppRoutes() {
 							<ProtectedRoute requirePermission="can_view_hosts">
 								<ModuleGate module="docker">
 									<DockerContainerDetail />
+								</ModuleGate>
+							</ProtectedRoute>
+						}
+					/>
+					<Route
+						path="/docker/actions/:id"
+						element={
+							<ProtectedRoute requirePermission="can_view_hosts">
+								<ModuleGate module="docker">
+									<DockerActionDetail />
 								</ModuleGate>
 							</ProtectedRoute>
 						}

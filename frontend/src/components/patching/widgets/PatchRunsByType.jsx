@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { getDoughnutOptions } from "../../compliance/widgets/chartOptions";
 
-const TYPE_FILTERS = ["patch_all", "patch_package"];
+const TYPE_FILTERS = ["patch_all", "patch_package", "docker"];
 
 const PatchRunsByType = ({ data }) => {
 	const { isDark } = useTheme();
@@ -16,22 +16,29 @@ const PatchRunsByType = ({ data }) => {
 
 	let patch_all = 0;
 	let patch_package = 0;
+	let docker = 0;
 	for (const run of recent_runs) {
 		if (run.patch_type === "patch_all") {
 			patch_all++;
 		} else if (run.patch_type === "patch_package") {
 			patch_package++;
+		} else if (run.patch_type === "docker") {
+			docker++;
 		}
 	}
 
-	const has_data = patch_all > 0 || patch_package > 0;
+	const has_data = patch_all > 0 || patch_package > 0 || docker > 0;
 
 	const chart_data = {
-		labels: has_data ? ["Patch All", "Patch Package"] : ["No runs yet"],
+		labels: has_data
+			? ["Patch All", "Patch Package", "Docker"]
+			: ["No runs yet"],
 		datasets: [
 			{
-				data: has_data ? [patch_all, patch_package] : [1],
-				backgroundColor: has_data ? ["#3B82F6", "#8B5CF6"] : ["#374151"],
+				data: has_data ? [patch_all, patch_package, docker] : [1],
+				backgroundColor: has_data
+					? ["#3B82F6", "#8B5CF6", "#0D9488"]
+					: ["#374151"],
 				borderWidth: 0,
 			},
 		],

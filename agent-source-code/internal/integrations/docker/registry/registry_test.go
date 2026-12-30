@@ -354,3 +354,16 @@ func TestClientReusesTransports(t *testing.T) {
 	}
 	c.CloseIdleConnections()
 }
+
+// A web app that answers every path with its page is not a registry.
+func TestWebPageIsNotAManifest(t *testing.T) {
+	reg := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<!doctype html><title>app</title>"))
+	}))
+	defer reg.Close()
+	digest, err := newClient(reg, nil).ManifestDigest(context.Background(), refFor(reg, "quote-reader", "prod"))
+	if !errors.Is(err, ErrNotRegistry) || digest != "" {
+		t.Fatalf("digest = %q, err = %v, want ErrNotRegistry", digest, err)
+	}
+}

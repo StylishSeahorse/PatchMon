@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
 	AlertTriangle,
 	ArrowLeft,
@@ -12,15 +12,14 @@ import {
 import { Link, useParams } from "react-router-dom";
 import DockerActionButton from "../../components/docker/DockerActionButton";
 import DockerActionsList from "../../components/docker/DockerActionsList";
+import DockerUpdateSchedules from "../../components/docker/DockerUpdateSchedules";
 import UpdateStatusBadge from "../../components/docker/UpdateStatusBadge";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
+import { useUpdateContainers } from "../../hooks/useUpdateContainers";
 import api, { adminHostsAPI, dockerAPI, formatError } from "../../utils/api";
 import { getSourceDisplayName, shortImageId } from "../../utils/docker";
-import {
-	containersWithUpdates,
-	dockerActionRequestError,
-} from "../../utils/dockerActions";
+import { containersWithUpdates } from "../../utils/dockerActions";
 
 const thClass =
 	"px-3 sm:px-4 py-2 text-left text-xs font-medium text-secondary-500 dark:text-white uppercase tracking-wider whitespace-nowrap";
@@ -32,7 +31,6 @@ const HostDetail = () => {
 	const { id } = useParams();
 	const { canManageHosts, canManageDocker } = useAuth();
 	const toast = useToast();
-	const queryClient = useQueryClient();
 
 	const { data, isLoading, error } = useQuery({
 		queryKey: ["docker", "host", id],
@@ -61,27 +59,7 @@ const HostDetail = () => {
 	const stats = data?.stats;
 	const outdated = containersWithUpdates(containers);
 
-	// Each update is its own action; the agent runs them one at a time and
-	// their progress shows in Recent updates.
-	const updateAllMutation = useMutation({
-		mutationFn: (list) =>
-			Promise.allSettled(list.map((c) => dockerAPI.updateContainer(c.id))),
-		onSuccess: (results) => {
-			const failed = results.filter((r) => r.status === "rejected");
-			const queued = results.length - failed.length;
-			if (queued > 0) {
-				toast.success(
-					`Queued ${queued} container update${queued === 1 ? "" : "s"}. Progress shows under Recent updates.`,
-				);
-			}
-			if (failed.length > 0) {
-				toast.error(
-					`${failed.length} could not be queued: ${dockerActionRequestError(failed[0].reason)}`,
-				);
-			}
-			queryClient.invalidateQueries({ queryKey: ["docker", "actions"] });
-		},
-	});
+	const updateAllMutation = useUpdateContainers();
 	const updatingAll = updateAllMutation.isPending;
 	const updateAll = () => updateAllMutation.mutate(outdated);
 
@@ -407,6 +385,7 @@ const HostDetail = () => {
 				</div>
 			</div>
 
+			<DockerUpdateSchedules hostId={id} />
 			<DockerActionsList hostId={id} />
 
 			{/* Images */}

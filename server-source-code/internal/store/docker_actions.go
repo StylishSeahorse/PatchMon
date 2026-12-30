@@ -54,8 +54,9 @@ func (s *DockerStore) failStaleActions(ctx context.Context) error {
 }
 
 // CreateAction records a queued action and returns its ID.
-// policyName is set for an action a policy's schedule started.
-func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, targetName string, requestedBy, policyName *string) (string, error) {
+// policyName is set for an action a policy's schedule started, scheduled for
+// one a Docker update schedule started.
+func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, targetName string, requestedBy, policyName *string, scheduled bool) (string, error) {
 	if err := s.failStaleActions(ctx); err != nil {
 		return "", err
 	}
@@ -68,6 +69,7 @@ func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, 
 		TargetName:        targetName,
 		RequestedByUserID: requestedBy,
 		PolicyName:        policyName,
+		Scheduled:         scheduled,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == activeDockerActionIndex {
@@ -77,15 +79,12 @@ func (s *DockerStore) CreateAction(ctx context.Context, hostID, action, target, 
 }
 
 // GetAction returns an action, or nil when there is none with that ID.
-func (s *DockerStore) GetAction(ctx context.Context, id string) (*db.DockerAction, error) {
-	a, err := s.db.DB(ctx).Queries.GetDockerActionByID(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+func (s *DockerStore) GetAction(ctx context.Context, id string) (*db.ListDockerActionsRow, error) {
+	rows, err := s.db.DB(ctx).Queries.ListDockerActions(ctx, db.ListDockerActionsParams{Ids: []string{id}, RowLimit: 1})
+	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	return &a, nil
+	return &rows[0], nil
 }
 
 // ListActions returns the newest actions, optionally for one host or only

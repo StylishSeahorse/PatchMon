@@ -115,7 +115,7 @@ func runDockerAction(ctx context.Context, req dockerActionRequest) {
 	}
 	d := docker.New(logger)
 	defer func() { _ = d.Close() }()
-	updater, err := d.NewUpdater()
+	updater, err := d.NewUpdater(ctx)
 	if err != nil {
 		report("failed", "Docker is not available on this host")
 		return
@@ -180,6 +180,12 @@ func performDockerAction(ctx context.Context, u dockerUpdater, req dockerActionR
 		res, err := u.UpdateContainer(ctx, req.ContainerID)
 		if err != nil {
 			return "", err
+		}
+		if !res.Recreated && res.LocalBuild {
+			return fmt.Sprintf("%s already runs the current build of %s, which was built on this host. Rebuild the image to update it", res.Name, res.Image), nil
+		}
+		if res.LocalBuild {
+			return fmt.Sprintf("Moved %s to the current build of %s on this host", res.Name, res.Image), nil
 		}
 		if !res.Recreated {
 			return fmt.Sprintf("%s already runs the newest %s", res.Name, res.Image), nil

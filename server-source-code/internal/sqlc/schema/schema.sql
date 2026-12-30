@@ -520,7 +520,20 @@ CREATE TABLE IF NOT EXISTS docker_actions (
     started_at TIMESTAMP(3),
     completed_at TIMESTAMP(3),
     updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    policy_name TEXT
+    policy_name TEXT,
+    scheduled BOOLEAN NOT NULL DEFAULT false
+);
+
+-- docker_update_schedules
+CREATE TABLE IF NOT EXISTS docker_update_schedules (
+    id TEXT PRIMARY KEY,
+    host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    container_names TEXT[] NOT NULL,
+    recurrence_cron TEXT,
+    next_run_at TIMESTAMP(3) NOT NULL,
+    last_run_at TIMESTAMP(3),
+    created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- docker_image_checks

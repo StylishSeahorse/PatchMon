@@ -39,6 +39,7 @@ var (
 	ErrUnsupportedAuth    = errors.New("registry asked for an unsupported authentication scheme")
 	ErrInsecureDisallowed = errors.New("registry only speaks plain HTTP and is not marked insecure in the Docker daemon")
 	ErrNoDigest           = errors.New("registry returned no usable digest")
+	ErrNotRegistry        = errors.New("the address answered, but not with an image manifest")
 )
 
 var digestRe = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
@@ -152,15 +153,28 @@ func (c *Client) manifestDigest(ctx context.Context, scheme string, insecure boo
 	if digest := resp.Header.Get("Docker-Content-Digest"); digestRe.MatchString(digest) {
 		return digest, nil
 	}
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(resp.Body, maxManifestBody+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBody+1))
 	if err != nil {
 		return "", fmt.Errorf("%w: reading manifest: %s", ErrUnreachable, redact(err))
 	}
-	if n == 0 || n > maxManifestBody {
+	if len(body) == 0 || len(body) > maxManifestBody {
 		return "", ErrNoDigest
 	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+	// A web app or proxy that answers every path with a page would otherwise
+	// have that page hashed and reported as a newer image.
+	if !isManifest(body) {
+		return "", ErrNotRegistry
+	}
+	sum := sha256.Sum256(body)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// isManifest reports whether body is an image manifest or index.
+func isManifest(body []byte) bool {
+	var m struct {
+		SchemaVersion int `json:"schemaVersion"`
+	}
+	return json.Unmarshal(body, &m) == nil && m.SchemaVersion > 0
 }
 
 func statusError(code int) error {
